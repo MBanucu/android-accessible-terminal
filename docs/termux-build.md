@@ -36,6 +36,33 @@ bash samples/build.sh native-terminal   # the APK must be unchanged in shape
 `SHA256SUMS`, if a build step grows back into either script, or if CI builds
 before it checks the pin.
 
+### Native ABIs and the emulator
+
+`samples/build.sh` compiles `jni/*.c` for `arm64-v8a` by default and keeps using
+the tool's `--jni` path, so the phone build is the one it always was. Set
+`NATIVE_ABIS` to add targets:
+
+```bash
+NATIVE_ABIS='arm64-v8a x86_64' bash samples/build.sh native-terminal
+```
+
+More than one ABI goes through the tool's `link`, `compile`, `dex`, `package`
+and `sign` commands, with one `.so` per ABI under `lib/<abi>/`; the tool itself
+still builds one `--abi` per run. The compiler is `CC` when set, else the NDK
+clang under `$ANDROID_NDK` (or `ANDROID_NDK_HOME`/`ANDROID_NDK_ROOT`), else the
+host's `clang` — the last only works where that clang has an Android sysroot.
+Each target uses `--target=<abi>-linux-android24`, the same `--min-sdk 24` the
+tool's `--jni` path uses (the manifest declares no `uses-sdk`, and 24 is the
+tool's default).
+
+The `x86_64` target exists for
+[`ci/emulator-e2e.sh`](../ci/emulator-e2e.sh) and its post-merge API 35
+`google_apis` x86_64 job. That is compatibility coverage; the arm64 phone stays
+the verified target (see "Emulator coverage" in the README). A sample that uses
+`--include` plus more than one ABI fails with a message: the vendored tool's
+`dex` command has no `--include`, and inventing a d8 step here would break the
+"the tool does the build steps" rule. No sample in this repository does.
+
 ## What was verified here
 
 Verified on 2026-11-24 on Termux aarch64 / Android 15:

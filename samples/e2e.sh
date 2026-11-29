@@ -194,9 +194,16 @@ WATCHED=$here/out/watched.txt
 STATE_FILE=$here/out/device-state.txt
 RUN_STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 TIMING_LOG=$here/out/e2e-timings.log
+# A failed check's own account, kept where the next `pm clear` cannot delete it.
+# The app writes its evidence to its external files directory, and every launch
+# clears that; by the time the run ends, only the last launch's lines are left.
+KEPT_EVIDENCE=/sdcard/e2e-evidence.txt
 # --list exits before the install, so the output directory may not exist yet.
 mkdir -p "$here/out"
 : > "$TIMING_LOG"
+if [ "$LIST_ONLY" != 1 ]; then
+    device shell ": > '$KEPT_EVIDENCE'" >/dev/null 2>&1 || true
+fi
 SAVED_SIZE=""
 SAVED_SERVICES=""
 SAVED_ACCESSIBILITY=""
@@ -1865,7 +1872,7 @@ test_selection_and_copy() {
         bad "selection: the long press did not report a selection"
         return
     fi
-    state_line=$(new_evidence "$mark" | grep -a '^selection:state' | tail -1)
+    state_line=$(new_evidence "$mark" | grep -a '^### selection:state' | tail -1)
     selected_b64=$(printf '%s\n' "$state_line" | sed -n 's/.* selected=//p')
     selected=$(printf '%s' "$selected_b64" | base64 -d 2>/dev/null)
     [ "$selected" = "first" ] \
@@ -1886,7 +1893,7 @@ test_selection_and_copy() {
         bad "selection: the handle drag did not report a selection"
         return
     fi
-    state_line=$(new_evidence "$mark" | grep -a '^selection:state' | tail -1)
+    state_line=$(new_evidence "$mark" | grep -a '^### selection:state' | tail -1)
     selected_b64=$(printf '%s\n' "$state_line" | sed -n 's/.* selected=//p')
     selected=$(printf '%s' "$selected_b64" | base64 -d 2>/dev/null)
     expected=$(printf 'first second\nCOPY-TWO third fourth')
@@ -1901,7 +1908,7 @@ test_selection_and_copy() {
         bad "selection: copy produced no answer"
         return
     fi
-    state_line=$(new_evidence "$mark" | grep -a '^selection:copy ' | tail -1)
+    state_line=$(new_evidence "$mark" | grep -a '^### selection:copy ' | tail -1)
     selected_b64=$(printf '%s\n' "$state_line" | sed -n 's/.* selected=\([^ ]*\).*/\1/p')
     clipboard_b64=$(printf '%s\n' "$state_line" | sed -n 's/.* clipboard=\([^ ]*\).*/\1/p')
     selected=$(printf '%s' "$selected_b64" | base64 -d 2>/dev/null)
@@ -1920,7 +1927,7 @@ test_selection_and_copy() {
         bad "selection: copy-all produced no answer"
         return
     fi
-    state_line=$(new_evidence "$mark" | grep -a '^selection:copy-all ' | tail -1)
+    state_line=$(new_evidence "$mark" | grep -a '^### selection:copy-all ' | tail -1)
     clipboard_b64=$(printf '%s\n' "$state_line" | sed -n 's/.* clipboard=//p')
     clipboard=$(printf '%s' "$clipboard_b64" | base64 -d 2>/dev/null)
     if printf '%s\n' "$clipboard" | grep -aqF 'SELECTION-HISTORY-1 ' \
@@ -1946,8 +1953,8 @@ test_selection_and_copy() {
         mark=$(evidence_bytes)
         selection_action state
         if await_after "selection:state" "$mark" 3; then
-            state_line=$(new_evidence "$mark" | grep -a '^selection:state' | tail -1)
-            scroll=$(printf '%s\n' "$state_line" | sed -n 's/^selection:state scroll=\([0-9]*\).*/\1/p')
+            state_line=$(new_evidence "$mark" | grep -a '^### selection:state' | tail -1)
+            scroll=$(printf '%s\n' "$state_line" | sed -n 's/^### selection:state scroll=\([0-9]*\).*/\1/p')
             [ "${scroll:-0}" -gt 0 ] && break
         fi
     done
@@ -1986,7 +1993,7 @@ test_selection_and_copy() {
         bad "selection: the history long press did not report a selection"
         return
     fi
-    state_line=$(new_evidence "$mark" | grep -a '^selection:state' | tail -1)
+    state_line=$(new_evidence "$mark" | grep -a '^### selection:state' | tail -1)
     selected_b64=$(printf '%s\n' "$state_line" | sed -n 's/.* selected=//p')
     selected=$(printf '%s' "$selected_b64" | base64 -d 2>/dev/null)
     [ "$selected" = "filler" ] \
@@ -2009,8 +2016,8 @@ test_selection_and_copy() {
         bad "selection: the resize did not report a selection"
         return
     fi
-    state_line=$(new_evidence "$mark" | grep -a '^selection:state' | tail -1)
-    scroll=$(printf '%s\n' "$state_line" | sed -n 's/^selection:state scroll=\([0-9]*\).*/\1/p')
+    state_line=$(new_evidence "$mark" | grep -a '^### selection:state' | tail -1)
+    scroll=$(printf '%s\n' "$state_line" | sed -n 's/^### selection:state scroll=\([0-9]*\).*/\1/p')
     selected_b64=$(printf '%s\n' "$state_line" | sed -n 's/.* selected=//p')
     selected=$(printf '%s' "$selected_b64" | base64 -d 2>/dev/null)
     if [ "${scroll:-0}" -gt 0 ] && [ "$selected" = "filler" ]; then
@@ -2029,7 +2036,7 @@ test_selection_and_copy() {
     mark=$(evidence_bytes)
     selection_action copy
     if await_after "selection:copy " "$mark" 6; then
-        state_line=$(new_evidence "$mark" | grep -a '^selection:copy ' | tail -1)
+        state_line=$(new_evidence "$mark" | grep -a '^### selection:copy ' | tail -1)
         clipboard_b64=$(printf '%s\n' "$state_line" | sed -n 's/.* clipboard=\([^ ]*\).*/\1/p')
         clipboard=$(printf '%s' "$clipboard_b64" | base64 -d 2>/dev/null)
         [ "$clipboard" = "filler" ] \
@@ -2222,6 +2229,11 @@ check() {
     mark "check:$name:start"
     "$@"
     if [ "$FAIL_COUNT" != "$before" ]; then
+        # Keep this check's evidence before the next launch clears it. The lines
+        # are the app's own account: a check that failed on what the app did not
+        # do is unreadable afterwards if only the last launch's file survives.
+        device shell "printf '\n===== %s =====\n' '$name' >> '$KEPT_EVIDENCE'; \
+            cat '$FILES/evidence.txt' >> '$KEPT_EVIDENCE'" >/dev/null 2>&1 || true
         FAILED_CHECKS="$FAILED_CHECKS $name"
         mark "check:$name:failed"
     fi

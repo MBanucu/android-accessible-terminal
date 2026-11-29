@@ -443,11 +443,28 @@ public final class TerminalView extends View {
         // 80th column hang past the view.
         paint.setTextSize(base);
         float cellAtBase = Math.max(1f, paint.measureText("M"));
-        float forColumns = width / (MIN_COLUMNS * (cellAtBase / base));
-        paint.setTextSize(Math.max(1f, Math.min(base, forColumns)));
-        cellWidth = Math.max(1f, paint.measureText("M"));
+        int cols;
+        if (width < MIN_COLUMNS * cellAtBase) {
+            // The base size does not fit the floor: give the program exactly
+            // MIN_COLUMNS cells and let each one have its share of the width.
+            // Re-measuring the shrunken glyph and flooring width / advance gave
+            // 81 on the API 35 emulator, whose hinted advance is a percent
+            // narrower than the linear estimate: the 81st cell was empty, and
+            // the pty was told it had a column no row ever used.
+            cellWidth = Math.max(1f, width / (float) MIN_COLUMNS);
+            paint.setTextSize(Math.max(1f, base * cellWidth / cellAtBase));
+            float advance = Math.max(1f, paint.measureText("M"));
+            if (advance > cellWidth) {
+                // Keep the estimate honest for a face that does not scale
+                // exactly linearly: the glyph must fit the cell it is drawn in.
+                paint.setTextSize(paint.getTextSize() * cellWidth / advance);
+            }
+            cols = MIN_COLUMNS;
+        } else {
+            cellWidth = Math.max(1f, cellAtBase);
+            cols = Math.max(MIN_COLUMNS, (int) (width / cellWidth));
+        }
         cellHeight = Math.max(1f, paint.getFontSpacing());
-        int cols = Math.max(MIN_COLUMNS, (int) (width / cellWidth));
         // One row is kept back for the line being typed: the grid used to fill the
         // view exactly, so that line was drawn below the last visible row and a
         // reader saw only its cursor - a green block in the bottom-left corner.
@@ -1235,6 +1252,19 @@ public final class TerminalView extends View {
                 if (longPressPending) {
                     longPressPending = false;
                     recycleVelocity();
+                    // The timer runs on this thread. A frame that outlives the
+                    // timeout leaves the whole gesture queued, so UP can be
+                    // handled before the callback that DOWN posted. The finger
+                    // was still held for the timeout: that is a long press, not
+                    // a tap, and the API 35 emulator's first draw of forty-three
+                    // rows is long enough to starve it.
+                    if (event.getEventTime() - event.getDownTime()
+                            >= ViewConfiguration.get(getContext()).getLongPressTimeout()) {
+                        selection.selectWordOrLineAt(rowAt(touchDownY),
+                                columnAt(touchDownX));
+                        selectionChanged();
+                        return true;
+                    }
                     clearSelection();
                     accessibility.focusForTyping();
                     return true;

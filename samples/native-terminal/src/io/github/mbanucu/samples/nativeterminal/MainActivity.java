@@ -19,6 +19,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.view.MotionEvent;
 import android.view.inputmethod.InputMethodManager;
 
 import java.io.File;
@@ -91,9 +92,18 @@ public final class MainActivity extends Activity {
     private volatile boolean termuxMode;
     /** Whether the session is asked for its size after the first answer. */
     private boolean sizeProbes = true;
+    /** The last grid the view reported; the selection demo outgrows it. */
+    private volatile int gridRows = 24;
+    private volatile int gridCols = 80;
+    /** Whether touches are recorded; only the selection check needs them. */
+    private volatile boolean touchEvidence;
     /** Whether the session has produced any output yet, which is its prompt. */
     private volatile boolean sawOutput;
-    private volatile String evidence = "no evidence file";
+    private volatile boolean evidenceLogged;
+    private volatile boolean evidenceFallbackLogged;
+    /** Evidence not yet on disk; a failed write keeps it for the next attempt. */
+    private final StringBuilder pendingEvidence = new StringBuilder();
+    private int evidenceRetries;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -158,6 +168,18 @@ public final class MainActivity extends Activity {
         terminal = new TerminalView(this);
         root.addView(terminal, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        // Touch is the one path the accessibility tree cannot describe: a tap
+        // and a long press leave the same nodes until one of them runs, and a
+        // run where neither ran has to say whether the finger reached the view.
+        // A listener that returns false changes nothing; it only records.
+        terminal.setOnTouchListener((touched, event) -> {
+            int action = event.getActionMasked();
+            if (touchEvidence
+                    && (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP)) {
+                noteTouch("view", event);
+            }
+            return false;
+        });
 
         LinearLayout buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
@@ -167,7 +189,6 @@ public final class MainActivity extends Activity {
         root.addView(buttons);
         setContentView(root);
 
-        evidence = new File(getExternalFilesDir(null), "evidence.txt").getAbsolutePath();
         terminal.setListener(line -> {
             writeEvidence("submitted:" + line);
             submit(line);
@@ -180,19 +201,30 @@ public final class MainActivity extends Activity {
         // redraws to the rows that are actually visible.
         terminal.setSizeListener(this::onGridResized);
 
-        // A terminal is the thing with the cursor: focused, so the IME and
-        // `adb shell input text` land in its InputConnection without a tap.
-        terminal.requestFocus();
-
         // A replay and a live entry page are measured, not typed into: with the
         // IME out of the way the view's grid is the display's, not a function of
         // whether the keyboard happened to dock, float or not appear at all.
         boolean noIme = getIntent() != null && getIntent().getBooleanExtra("noIme", false);
         if (noIme) {
+            // No requestFocus below: that is what asks the IME up, and hiding
+            // it afterwards is a race a slow device loses. The first post-merge
+            // emulator run is where it lost: the IME's show animation was still
+            // running ten seconds after the launch, its window covered the rows
+            // the selection check presses, and dispatchGesture delivered the
+            // long press to the keyboard instead of the terminal. State always
+            // hidden keeps the window from asking, and no focus keeps the
+            // focus path from asking.
             terminal.setFocusable(false);
             terminal.setFocusableInTouchMode(false);
+            getWindow().setSoftInputMode(
+                    android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                            | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             ui.postDelayed(this::hideIme, 400);
             ui.postDelayed(this::hideIme, 1200);
+        } else {
+            // A terminal is the thing with the cursor: focused, so the IME and
+            // `adb shell input text` land in its InputConnection without a tap.
+            terminal.requestFocus();
         }
 
         probeForeignPrograms();
@@ -218,6 +250,9 @@ public final class MainActivity extends Activity {
                 && getIntent().getBooleanExtra("graphemes", false);
         boolean selectionDemo = getIntent() != null
                 && getIntent().getBooleanExtra("selection", false);
+        // The touch log is for the check that presses a word, and a screen
+        // snapshot per finger is not what typing under load should pay for.
+        touchEvidence = selectionDemo;
         boolean typing = getIntent() != null
                 && getIntent().getBooleanExtra("typing", false);
         boolean tuiTyping = getIntent() != null
@@ -325,6 +360,43 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Records a touch that reached the window or the view, in the evidence and
+     * in logcat. The two lines are what tell a run that selected nothing
+     * whether the finger was never injected, was delivered to another window,
+     * or was delivered and then lost inside this one.
+     */
+    private void noteTouch(String where, MotionEvent event) {
+        boolean down = event.getActionMasked() == MotionEvent.ACTION_DOWN;
+        String line = "touch:" + where + ":" + (down ? "down" : "up")
+                + " x=" + Math.round(event.getX())
+                + " y=" + Math.round(event.getY())
+                + " held=" + (event.getEventTime() - event.getDownTime())
+                + " window=" + hasWindowFocus()
+                + " view=" + (terminal != null && terminal.hasFocus());
+        writeEvidence(line);
+        Log.i(TAG, line);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (touchEvidence
+                && (event.getActionMasked() == MotionEvent.ACTION_DOWN
+                || event.getActionMasked() == MotionEvent.ACTION_UP)) {
+            noteTouch("window", event);
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (touchEvidence) {
+            writeEvidence("window:focus " + focused);
+            Log.i(TAG, "window:focus " + focused);
+        }
+    }
+
     /** Resizes the terminal to a fraction of the window, the way the keyboard does. */
     private final BroadcastReceiver resizeReceiver = new BroadcastReceiver() {
         @Override
@@ -354,6 +426,10 @@ public final class MainActivity extends Activity {
                 return;
             }
             String action = intent.getStringExtra("selectionAction");
+            // A copy is only readable by the app the system considers focused,
+            // so an empty clipboard can mean no focus rather than no text.
+            writeEvidence("selection:focus window=" + hasWindowFocus()
+                    + " view=" + terminal.hasFocus());
             if ("copy".equals(action)) {
                 boolean copied = terminal.copySelection();
                 writeEvidence("selection:copy scroll=" + terminal.scrollOffset()
@@ -371,6 +447,7 @@ public final class MainActivity extends Activity {
                         + " clipboard=" + base64(readClipboard()));
             } else {
                 writeEvidence("selection:state scroll=" + terminal.scrollOffset()
+                        + " has=" + terminal.hasSelection()
                         + " selected=" + base64(terminal.selectedText()));
             }
         }
@@ -910,6 +987,8 @@ public final class MainActivity extends Activity {
      * control port. Both end with the program getting SIGWINCH and redrawing.
      */
     private void onGridResized(int cols, int rows) {
+        gridCols = cols;
+        gridRows = rows;
         writeEvidence("grid:" + cols + "x" + rows);
         if (termuxMode) {
             LiveStream stream = live;
@@ -1015,13 +1094,18 @@ public final class MainActivity extends Activity {
         status.setText("selection demo");
         ui.postDelayed(() -> {
             terminal.feed("\u001b[2J");
-            for (int i = 1; i <= 40; i++) {
+            // More rows than the view can show, so the fling has scrollback to
+            // move: the demo used to write forty, which fit on the eighty-row
+            // grid of a tall emulator and made "the fling scrolled" impossible
+            // there while it passed on a phone's twenty-four rows.
+            int history = Math.max(60, gridRows + 20);
+            for (int i = 1; i <= history; i++) {
                 terminal.feed("SELECTION-HISTORY-" + i + " filler\r\n");
             }
             terminal.feed("COPY-ONE first second\r\n");
             terminal.feed("COPY-TWO third fourth\r\n");
             terminal.feed("SELECTION-BOTTOM end\r\n");
-            writeEvidence("selection:drawn");
+            writeEvidence("selection:drawn rows=" + gridRows + " history=" + history);
         }, 500);
     }
 
@@ -1092,21 +1176,117 @@ public final class MainActivity extends Activity {
     }
 
     /**
+     * Where the evidence file goes, resolved per write.
+     *
+     * <p>Resolving it once in {@code onCreate} is not enough. {@code pm clear}
+     * deletes the app's external files directory before a check's launch, and
+     * the framework's own recreation of it can still be settling while this
+     * activity starts. A path that was resolved then points into a directory
+     * that no longer exists, and {@link FileOutputStream} does not create its
+     * parents, so the write fails with ENOENT - which used to be swallowed and
+     * made every later check look like "the app did not start". {@code mkdirs}
+     * here recreates the directory; the retries cover
+     * {@link #getExternalFilesDir} itself returning null while the volume is
+     * busy.
+     *
+     * <p>If the external directory cannot be had at all, the line is kept in
+     * internal storage and logged. The suite reads the external file, so this
+     * is still a failed run, but it is a run that says why instead of one that
+     * silently loses its evidence.
+     */
+    private File evidenceFile() {
+        for (int attempt = 0; attempt < 5; attempt++) {
+            File directory = getExternalFilesDir(null);
+            if (directory != null
+                    && (directory.isDirectory() || directory.mkdirs()
+                            || directory.isDirectory())) {
+                return new File(directory, "evidence.txt");
+            }
+            if (attempt < 4) {
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        File internal = getFilesDir();
+        if (internal != null
+                && (internal.isDirectory() || internal.mkdirs()
+                        || internal.isDirectory())) {
+            if (!evidenceFallbackLogged) {
+                evidenceFallbackLogged = true;
+                Log.e(TAG, "evidence: external files dir is null or not writable; "
+                        + "falling back to " + internal + ", which the suite cannot read");
+            }
+            return new File(internal, "evidence.txt");
+        }
+        return null;
+    }
+
+    /**
      * Appends one line of evidence with the screen as the view has it.
      *
      * <p>Appended, not overwritten: the first attempts at this sample wrote a
      * fresh file each time and the pty's start line - the one that proves a pty
      * exists at all - was gone by the time the file was read.
+     *
+     * <p>Serialized and retried because a missing directory after `pm clear`
+     * must not cost the line that proves the launch: the text is kept until a
+     * write succeeds, and a failure schedules one more attempt instead of
+     * dropping it.
      */
-    private void writeEvidence(String what) {
+    private synchronized void writeEvidence(String what) {
         String screen = terminal == null ? "" : terminal.screenText();
-        String body = "### " + what + "\n--- screen ---\n" + screen + "--- transcript ---\n"
-                + transcript + "\n=== end ===\n";
-        try (FileOutputStream out = new FileOutputStream(evidence, true)) {
-            out.write(body.getBytes(StandardCharsets.UTF_8));
-        } catch (IOException ignored) {
-            // nothing to do in a sample
+        pendingEvidence.append("### ").append(what)
+                .append("\n--- screen ---\n").append(screen)
+                .append("--- transcript ---\n").append(transcript)
+                .append("\n=== end ===\n");
+        flushEvidence();
+    }
+
+    /** Writes whatever is pending; the caller holds this object's monitor. */
+    private void flushEvidence() {
+        if (pendingEvidence.length() == 0) {
+            return;
         }
+        File file = evidenceFile();
+        if (file == null) {
+            retryEvidence();
+            return;
+        }
+        String body = pendingEvidence.toString();
+        try (FileOutputStream out = new FileOutputStream(file, true)) {
+            out.write(body.getBytes(StandardCharsets.UTF_8));
+            pendingEvidence.delete(0, body.length());
+            evidenceRetries = 0;
+            if (!evidenceLogged) {
+                evidenceLogged = true;
+                Log.i(TAG, "evidence: " + file);
+            }
+        } catch (IOException failed) {
+            Log.e(TAG, "evidence write failed: " + file, failed);
+            retryEvidence();
+        }
+    }
+
+    /** One more attempt in half a second, for a directory that is still settling. */
+    private void retryEvidence() {
+        if (isFinishing() || isDestroyed() || evidenceRetries >= 20) {
+            if (evidenceRetries >= 20) {
+                Log.e(TAG, "evidence: giving up; " + pendingEvidence.length()
+                        + " characters were never written");
+            }
+            return;
+        }
+        evidenceRetries++;
+        ui.postDelayed(this::flushLater, 500);
+    }
+
+    /** Retries under the lock, off the thread that failed. */
+    private synchronized void flushLater() {
+        flushEvidence();
     }
 
     @Override

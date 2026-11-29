@@ -45,6 +45,12 @@ PERMISSION="com.termux.permission.RUN_COMMAND"
 
 APP="io.github.mbanucu.samples.nativeterminal"
 APP_ACTIVITY="$APP/.MainActivity"
+# samples/e2e.sh reads every answer from this file. It has to be the path the
+# app writes through getExternalFilesDir(); the wrapper proves that it appears
+# before the suite starts, so a write failure is named here rather than showing
+# up as 25 "the app did not start" failures.
+FILES="/sdcard/Android/data/$APP/files"
+EVIDENCE="$FILES/evidence.txt"
 PROBE="io.github.mbanucu.a11yprobe"
 APP_APK_DEFAULT="$ROOT/samples/out/native-terminal.apk"
 
@@ -203,6 +209,52 @@ check_test_status() { # exit status from samples/e2e.sh
     esac
 }
 
+# Everything that explains why the app's evidence file is absent, for the
+# failure message and the artifact. It is a snapshot on purpose: the emulator
+# is disposable and this is read after the run.
+collect_evidence_diagnostics() {
+    {
+        printf '== %s\n' "$EVIDENCE"
+        adb -s "$SERIAL" shell "ls -la '$FILES' 2>&1; ls -la '${FILES%/files}' 2>&1"
+        printf '\n== mounts\n'
+        adb -s "$SERIAL" shell 'dumpsys mount' 2>&1 \
+            | grep -iE 'emulated|/storage/emulated|mounted' | head -n 20
+        printf '\n== window and keyguard\n'
+        adb -s "$SERIAL" shell 'dumpsys window' 2>&1 \
+            | grep -E 'mCurrentFocus|mDreamingLockscreen|mKeyguardShowing' | head -n 10
+        printf '\n== package\n'
+        adb -s "$SERIAL" shell "dumpsys package $APP" 2>&1 \
+            | grep -iE 'dataDir|flags=|storage' | head -n 20
+    } > "$OUT/evidence-dir.txt" 2>&1 || true
+    adb -s "$SERIAL" logcat -d > "$OUT/app-logcat.txt" 2>&1 || true
+    {
+        printf '\n== the app on evidence\n'
+        grep -aE 'PtySample.*evidence|evidence write failed' "$OUT/app-logcat.txt" \
+            | tail -n 20
+    } 2>/dev/null || true
+}
+
+# The suite answers every question by grepping $EVIDENCE, so the file must exist
+# after the first launch - the same launch samples/e2e.sh makes, including its
+# `pm clear`. Waiting here fails on the cause ("the app cannot write its evidence
+# file") instead of letting 25 checks each report the symptom ("the app did not
+# start"). The optional argument is the number of seconds, for the deviceless
+# tests; a real run waits 15.
+require_evidence() { # [seconds]
+    local seconds=${1:-15} attempt
+    for ((attempt = 1; attempt <= seconds; attempt++)); do
+        if adb -s "$SERIAL" shell "grep -aqF -- 'activity:created' '$EVIDENCE'" \
+                >/dev/null 2>&1; then
+            log "the app wrote $EVIDENCE"
+            return 0
+        fi
+        sleep 1
+    done
+    collect_evidence_diagnostics
+    log "no '$EVIDENCE' after ${seconds}s; the app's external files directory is not writable"
+    return 1
+}
+
 # --- checksum and download ------------------------------------------------------
 
 sha256_file() {
@@ -288,16 +340,26 @@ preflight() {
     # build. `wm dismiss-keyguard` is the API for this, not a synthesized swipe.
     adb -s "$SERIAL" shell wm dismiss-keyguard >/dev/null 2>&1 || true
 
-    # A window manager with no focus is a boot that never finished; the suite
-    # would then fail every check with "no window" instead of saying why.
+    # A window manager with no focus is usually a boot that has not handed over
+    # to the launcher yet, and FallbackHome is the window Android shows in the
+    # meantime: the first post-merge run recorded FallbackHome here. Prefer a
+    # real window for device.txt, but do not fail on the launcher's timing - a
+    # headless AVD can stay without focus for a minute, and the suite's launch
+    # focuses the app itself. check_native_load is where focus becomes a gate.
+    # FOCUS_TRIES is for the deviceless tests; a real run waits a minute.
+    local focus_tries=${FOCUS_TRIES:-30}
     focus=""
-    for ((attempt = 1; attempt <= 30; attempt++)); do
+    for ((attempt = 1; attempt <= focus_tries; attempt++)); do
         focus=$(adb -s "$SERIAL" shell dumpsys window | current_focus) || true
-        [ -n "$focus" ] && break
+        if [ -n "$focus" ]; then
+            case $focus in
+                *FallbackHome*) ;;
+                *) break ;;
+            esac
+        fi
         sleep 2
     done
-    [ -n "$focus" ] \
-        || die "the emulator reports no focused window after 60 s; the boot did not finish"
+    focus=${focus:-none}
 
     {
         printf 'serial=%s\napi=%s\nabi=%s\n' "$SERIAL" "$API" "$ABI"
@@ -305,6 +367,36 @@ preflight() {
         printf 'focus=%s\n' "$focus"
         adb -s "$SERIAL" shell getprop ro.product.model | tr -d '\r' | sed 's/^/model=/'
     } > "$OUT/device.txt" 2>&1
+
+    # Whether this AVD can receive an injected touch at all. An accessibility
+    # gesture is delivered through the input stack, and an image that declares
+    # no touchscreen (a TV or a container build) drops it: the service still
+    # reports completion while no app sees a finger. The suite's selection check
+    # is the only caller, and this is the difference between a broken app and an
+    # emulator that cannot exercise it.
+    {
+        if adb -s "$SERIAL" shell pm list features 2>/dev/null \
+                | grep -q 'feature:android.hardware.touchscreen'; then
+            printf 'touchscreen=declared\n'
+        else
+            printf 'touchscreen=missing\n'
+        fi
+        adb -s "$SERIAL" shell getevent -pl 2>/dev/null \
+            | grep -E 'add device|name:|ABS_MT_POSITION_X|ABS_MT_POSITION_Y' \
+            | head -n 30
+        adb -s "$SERIAL" shell dumpsys input 2>/dev/null \
+            | grep -E 'Viewport|X range|Y range' | head -n 20
+    } > "$OUT/input.txt" 2>&1 || true
+
+    # There is nobody to press "Wait" on a hosted runner. The launcher can ANR
+    # during the first boot and its dialog takes the focus the app gate waits
+    # for, so a run whose app is up and drawing fails on a system dialog. Hide
+    # the dialogs; an app that really cannot respond still shows up as a failed
+    # check and in logcat, which is where the suite reads it anyway.
+    adb -s "$SERIAL" shell settings put global hide_error_dialogs 1 \
+        >/dev/null 2>&1 || log "could not disable system error dialogs"
+    adb -s "$SERIAL" shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS \
+        >/dev/null 2>&1 || true
 }
 
 # --- builds ---------------------------------------------------------------------
@@ -382,7 +474,13 @@ check_native_load() {
         || die "$APP_APK has no lib/$DEVICE_ABI/libnative_terminal.so; build it with NATIVE_ABIS='arm64-v8a x86_64'"
 
     adb -s "$SERIAL" logcat -c >/dev/null 2>&1 || true
-    adb -s "$SERIAL" shell "am force-stop $APP; am start -W -n $APP_ACTIVITY" \
+    # The launch is samples/e2e.sh's own launch: pm clear first, because that is
+    # what deletes the external files directory and is what exposed the silent
+    # evidence failure. A launch without it would pass here and fail 25 times in
+    # the suite.
+    adb -s "$SERIAL" shell wm dismiss-keyguard >/dev/null 2>&1 || true
+    adb -s "$SERIAL" shell "am force-stop $APP; pm clear $APP >/dev/null; \
+        pm grant $APP $PERMISSION; am start -W -n $APP_ACTIVITY" \
         > "$OUT/app-start.txt" 2>&1 \
         || { cat "$OUT/app-start.txt" >&2; die "could not start $APP_ACTIVITY"; }
 
@@ -411,8 +509,14 @@ check_native_load() {
     fi
     [ -n "$focus" ] \
         || die "$APP never became the focused window (last: ${focus:-none}); see $OUT/app-start.txt"
+
+    # The native library loading is not the same question as the app being able
+    # to answer the suite. Both have to be true before samples/e2e.sh starts.
+    require_evidence 15 \
+        || die "$EVIDENCE did not appear after a pm clear and a launch; every suite check would fail with 'the app did not start'. See $OUT/evidence-dir.txt and $OUT/app-logcat.txt"
+
     adb -s "$SERIAL" shell am force-stop "$APP" >/dev/null 2>&1 || true
-    log "the app started and its native library loaded"
+    log "the app started, its native library loaded and it wrote its evidence"
 }
 
 # --- Termux ---------------------------------------------------------------------
@@ -472,6 +576,37 @@ push_termux_file() { # local remote
         || die "Termux:$remote sha256 is '${actual:-missing}', expected $expected"
 }
 
+# Runs one line as Termux's uid. `run-as` is the only way adb reaches Termux's
+# prefix, and it is the same uid Termux itself runs as; the environment is
+# explicit because run-as never sources Termux's profile. The line must not
+# contain a single quote, which is what holds it together for the device shell.
+termux_sh() { # script
+    timeout 900 adb -s "$SERIAL" shell \
+        "run-as $TERMUX_PACKAGE /system/bin/env -i HOME=$TERMUX_HOME PREFIX=$TERMUX_PREFIX TMPDIR=$TERMUX_PREFIX/tmp PATH=$TERMUX_PREFIX/bin:/system/bin LD_LIBRARY_PATH=$TERMUX_PREFIX/lib DEBIAN_FRONTEND=noninteractive $TERMUX_PREFIX/bin/bash -c '$1'"
+}
+
+# A fresh Termux bootstrap has bash and apt, not python. The phone's Termux has
+# it because the suite was written there; the TUI checks run every `tui-*.py`
+# and `tty-*.py` program with `python3`, so a run without it fails 20 checks on
+# "the program never drew". Install it instead of skipping: a skip is not a pass.
+ensure_termux_python() {
+    if termux_sh 'command -v python3 >/dev/null 2>&1' >/dev/null 2>&1; then
+        log "Termux already has python3"
+    else
+        log "installing python3 into Termux (the TUI checks run their programs there)"
+        termux_sh 'apt update -y && apt install -y python' \
+            > "$OUT/termux-python.txt" 2>&1 \
+            || { tail -n 40 "$OUT/termux-python.txt" >&2
+                 die "could not install python3 in Termux; see $OUT/termux-python.txt"; }
+    fi
+    termux_sh 'python3 -c "import curses"' > "$OUT/termux-python-import.txt" 2>&1 \
+        || { cat "$OUT/termux-python-import.txt" >&2
+             die "Termux python3 cannot import curses, which the TUI checks need"; }
+    local version
+    version=$(termux_sh 'python3 -V' 2>&1 | tr -d '\r') || version=""
+    log "Termux: ${version:-python3} with curses"
+}
+
 require_termux() {
     local packages
     packages=$(adb -s "$SERIAL" shell pm list packages "$TERMUX_PACKAGE" | tr -d '\r') \
@@ -522,6 +657,8 @@ provision_termux() {
     sleep 1
     adb -s "$SERIAL" shell am start -W -n "$component" >/dev/null 2>&1 \
         || die "could not restart Termux after writing termux.properties"
+
+    ensure_termux_python
 }
 
 # --- the app and the probe ------------------------------------------------------
@@ -553,16 +690,16 @@ run_suite() {
     local -a cmd=(bash "$SUITE" --no-record)
     [ -n "$ONLY" ] && cmd+=(--only "$ONLY")
 
-    # The suite installs what changed, enables the probe and puts the
-    # accessibility settings back in its EXIT trap. ADB carries -s: the suite
-    # uses `$ADB "$@"` unquoted, so the serial reaches every call even when the
-    # runner leaves more than one device attached. STREAM and VIDEO are pinned
-    # off: `--no-record` already drops the video, and the hosted AVD has no
-    # proven screen-capture app-op or encoder.
+    # samples/e2e.sh uses `"$ADB"` as a single word under `timeout` (and `$ADB`
+    # unquoted elsewhere). A serial belongs in ANDROID_SERIAL, which adb honours;
+    # "adb -s emulator-5554" here would make `timeout` look for a program of that
+    # name, and every await would fail in milliseconds with its error redirected
+    # away. STREAM and VIDEO are pinned off: `--no-record` already drops the
+    # video, and the hosted AVD has no proven screen-capture app-op or encoder.
     log "running $SUITE --no-record"
     local status
     set +e
-    ADB="adb -s $SERIAL" STREAM=0 VIDEO=0 "${cmd[@]}" 2>&1 | tee "$OUT/e2e.txt"
+    ADB=adb ANDROID_SERIAL="$SERIAL" STREAM=0 VIDEO=0 "${cmd[@]}" 2>&1 | tee "$OUT/e2e.txt"
     status=${PIPESTATUS[0]}
     set -e
     check_test_status "$status"
@@ -572,6 +709,30 @@ finish() {
     local status=$?
     if [ -n "${SERIAL:-}" ] && [ -d "${OUT:-}" ]; then
         adb devices > "$OUT/adb-devices.txt" 2>&1 || true
+        # Every check reads the app's evidence file. Keep it with the logs: a
+        # failed check used to be a sentence about a file nobody could see, and
+        # the file is what says whether the app wrote, skipped or failed.
+        adb -s "$SERIAL" shell "cat $EVIDENCE" > "$OUT/evidence.txt" 2>&1 || true
+        # The evidence of every failed check, which a later launch's `pm clear`
+        # would otherwise delete: the last launch's file above only covers one.
+        adb -s "$SERIAL" shell "cat /sdcard/e2e-evidence.txt 2>/dev/null" \
+            > "$OUT/failed-evidence.txt" 2>&1 || true
+        adb -s "$SERIAL" shell "cat /sdcard/Android/data/$PROBE/files/actions.txt" \
+            > "$OUT/probe-actions.txt" 2>&1 || true
+        # The service flags it connected with: a gesture is dropped for reasons
+        # the app cannot see, and this is the one line that says how the service
+        # asked the framework to treat its input.
+        adb -s "$SERIAL" shell "cat /sdcard/Android/data/$PROBE/files/status.txt 2>/dev/null" \
+            > "$OUT/probe-status.txt" 2>&1 || true
+        # The dump the touch check took, with every window and its focused flag:
+        # a gesture goes to the focused window, so this is what says whether the
+        # finger reached the app or another window was in front of it.
+        local dump
+        for dump in e2e-selection tree; do
+            adb -s "$SERIAL" shell \
+                "cat /sdcard/Android/data/$PROBE/files/$dump.txt 2>/dev/null" \
+                > "$OUT/probe-$dump.txt" 2>&1 || true
+        done
         if command -v timeout >/dev/null 2>&1; then
             timeout 20 adb -s "$SERIAL" logcat -d > "$OUT/logcat.txt" 2>&1 || true
         else

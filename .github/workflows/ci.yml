@@ -145,6 +145,15 @@ jobs:
           yes | "$manager" --licenses >/dev/null 2>&1 || true
           "$manager" "platforms;android-$api" "build-tools;$build_tools" >/dev/null
           echo "$sdk/build-tools/$build_tools" >>"$GITHUB_PATH"
+      # The scripted builds are a vendored tool: the checksums are what make
+      # "the same tool" true rather than "a tool copied once".
+      - name: The Gradle-free builds are the pinned tool
+        run: |
+          set -euo pipefail
+          ( cd third_party/termux-apkbuild && sha256sum -c SHA256SUMS )
+          third_party/termux-apkbuild/bin/apkbuild version
+          python3 -m unittest discover -s test -p 'test_apkbuild.py' -v
+
       # No device and no Gradle: the same build the release workflow attaches to
       # a tag, including the legacy package and both checksums.
       - name: Build
@@ -153,6 +162,7 @@ jobs:
         run: |
           set -euo pipefail
           bash -n a11y-probe/build.sh
+          bash -n samples/build.sh
           bash -n probe.sh
           bash a11y-probe/build.sh
           (cd out && sha256sum -c a11y-probe-*.apk.sha256)

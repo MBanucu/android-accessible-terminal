@@ -141,6 +141,11 @@ jobs:
           # PATH rather than only installed.
           echo "$sdk/build-tools/$build_tools" >>"$GITHUB_PATH"
 
+      - name: The Gradle-free build is the pinned tool
+        run: |
+          set -euo pipefail
+          ( cd third_party/termux-apkbuild && sha256sum -c SHA256SUMS )
+
       - name: Build the probe
         env:
           ADB_CONNECT: '0'

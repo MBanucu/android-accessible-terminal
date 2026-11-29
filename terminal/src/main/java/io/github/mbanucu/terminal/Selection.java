@@ -91,6 +91,97 @@ final class Selection {
         return !active;
     }
 
+    /**
+     * Moves the range's first cell by a cell step, for a handle that a reader
+     * cannot drag.
+     *
+     * <p>This is the coordinate-free twin of dragging the start handle: a
+     * service can say "left" or "up" without knowing where the handle is.
+     * Columns walk onto the previous or next row at an edge, and both ends stop
+     * at the buffer instead of moving past it.
+     */
+    void moveStart(int rowDelta, int colDelta) {
+        moveEndpoint(true, rowDelta, colDelta);
+    }
+
+    /** Moves the range's last cell, the way the end handle does. */
+    void moveEnd(int rowDelta, int colDelta) {
+        moveEndpoint(false, rowDelta, colDelta);
+    }
+
+    private void moveEndpoint(boolean start, int rowDelta, int colDelta) {
+        if (!active) {
+            return;
+        }
+        boolean anchor = start ? anchorIsFirst() : !anchorIsFirst();
+        long row = anchor ? anchorRow : focusRow;
+        int col = anchor ? anchorCol : focusCol;
+        if (rowDelta != 0) {
+            row = clampBufferRow(row + rowDelta);
+        }
+        if (colDelta != 0) {
+            int step = colDelta < 0 ? -1 : 1;
+            for (int i = 0; i < Math.abs(colDelta); i++) {
+                col += step;
+                if (col < 0) {
+                    if (row <= minBufferRow()) {
+                        col = 0;
+                        break;
+                    }
+                    row--;
+                    col = screen.cols() - 1;
+                } else if (col >= screen.cols()) {
+                    if (row >= maxBufferRow()) {
+                        col = screen.cols() - 1;
+                        break;
+                    }
+                    row++;
+                    col = 0;
+                }
+            }
+        }
+        row = clampBufferRow(row);
+        col = clampCol(col);
+        if (anchor) {
+            anchorRow = row;
+            anchorCol = col;
+        } else {
+            focusRow = row;
+            focusCol = col;
+        }
+    }
+
+    /**
+     * A spoken name for the range: how much of the buffer it covers and the
+     * first part of its text.
+     *
+     * <p>Content descriptions are read before a reader chooses an action, so
+     * this says what is selected rather than only that something is. The text
+     * is flattened because a screen reader reads a newline as a pause anyway,
+     * and clipped so a whole screen of output does not become one utterance.
+     */
+    String describe() {
+        if (!active) {
+            return "";
+        }
+        long first = clampBufferRow(firstBufferRow());
+        long last = clampBufferRow(lastBufferRow());
+        String range;
+        if (first == last) {
+            range = "1 row, columns " + (columnAtStart(first, last) + 1)
+                    + "-" + (columnAtEnd(first, last) + 1);
+        } else {
+            range = (last - first + 1) + " rows";
+        }
+        String excerpt = text().replace('\n', ' ').trim();
+        if (excerpt.isEmpty()) {
+            excerpt = "(blank)";
+        } else if (excerpt.length() > 80) {
+            excerpt = excerpt.substring(0, 77) + "...";
+        }
+        return "Selected " + range + ": " + excerpt;
+    }
+
     /** True when the cell is inside the range; blank cells count too. */
     boolean contains(int row, int col) {
         if (!active || row < 0 || row >= screen.rows()

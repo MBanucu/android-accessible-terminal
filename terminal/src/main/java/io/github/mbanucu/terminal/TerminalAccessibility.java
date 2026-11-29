@@ -29,6 +29,68 @@ final class TerminalAccessibility {
     private static final int INPUT_NODE = 1_000_000;
     /** Row ids are fixed by position, so a reader's focus survives a repaint. */
     private static final int FIRST_ROW_ID = 100;
+    /**
+     * Custom action ids. They sit above the framework's resource id range and
+     * are unique to this node, so a service can tell them apart from COPY and
+     * CLICK without a resource table.
+     */
+    private static final int ACTION_SELECT_WORD_ID = 0x01020001;
+    private static final int ACTION_SELECT_ROW_ID = 0x01020002;
+    private static final int ACTION_START_LEFT_ID = 0x01020003;
+    private static final int ACTION_START_RIGHT_ID = 0x01020004;
+    private static final int ACTION_START_UP_ID = 0x01020005;
+    private static final int ACTION_START_DOWN_ID = 0x01020006;
+    private static final int ACTION_END_LEFT_ID = 0x01020007;
+    private static final int ACTION_END_RIGHT_ID = 0x01020008;
+    private static final int ACTION_END_UP_ID = 0x01020009;
+    private static final int ACTION_END_DOWN_ID = 0x0102000A;
+    private static final int ACTION_CLEAR_ID = 0x0102000B;
+    private static final int ACTION_COPY_ID = 0x0102000C;
+
+    /*
+     * The labels are what TalkBack reads in its local context menu. COPY is the
+     * framework action because services already know it; the rest name the
+     * touch gesture they replace.
+     */
+    private static final AccessibilityNodeInfo.AccessibilityAction SELECT_WORD =
+            new AccessibilityNodeInfo.AccessibilityAction(ACTION_SELECT_WORD_ID,
+                    "Select word at cursor");
+    private static final AccessibilityNodeInfo.AccessibilityAction SELECT_ROW =
+            new AccessibilityNodeInfo.AccessibilityAction(ACTION_SELECT_ROW_ID,
+                    "Select cursor row");
+    private static final AccessibilityNodeInfo.AccessibilityAction SELECT_THIS_ROW =
+            new AccessibilityNodeInfo.AccessibilityAction(ACTION_SELECT_ROW_ID,
+                    "Select this row");
+    private static final AccessibilityNodeInfo.AccessibilityAction START_LEFT =
+            new AccessibilityNodeInfo.AccessibilityAction(ACTION_START_LEFT_ID,
+                    "Move selection start left");
+    private static final AccessibilityNodeInfo.AccessibilityAction START_RIGHT =
+            new AccessibilityNodeInfo.AccessibilityAction(ACTION_START_RIGHT_ID,
+                    "Move selection start right");
+    private static final AccessibilityNodeInfo.AccessibilityAction START_UP =
+            new AccessibilityNodeInfo.AccessibilityAction(ACTION_START_UP_ID,
+                    "Move selection start up");
+    private static final AccessibilityNodeInfo.AccessibilityAction START_DOWN =
+            new AccessibilityNodeInfo.AccessibilityAction(ACTION_START_DOWN_ID,
+                    "Move selection start down");
+    private static final AccessibilityNodeInfo.AccessibilityAction END_LEFT =
+            new AccessibilityNodeInfo.AccessibilityAction(ACTION_END_LEFT_ID,
+                    "Move selection end left");
+    private static final AccessibilityNodeInfo.AccessibilityAction END_RIGHT =
+            new AccessibilityNodeInfo.AccessibilityAction(ACTION_END_RIGHT_ID,
+                    "Move selection end right");
+    private static final AccessibilityNodeInfo.AccessibilityAction END_UP =
+            new AccessibilityNodeInfo.AccessibilityAction(ACTION_END_UP_ID,
+                    "Move selection end up");
+    private static final AccessibilityNodeInfo.AccessibilityAction END_DOWN =
+            new AccessibilityNodeInfo.AccessibilityAction(ACTION_END_DOWN_ID,
+                    "Move selection end down");
+    private static final AccessibilityNodeInfo.AccessibilityAction CLEAR =
+            new AccessibilityNodeInfo.AccessibilityAction(ACTION_CLEAR_ID,
+                    "Clear selection");
+    private static final AccessibilityNodeInfo.AccessibilityAction COPY =
+            new AccessibilityNodeInfo.AccessibilityAction(ACTION_COPY_ID,
+                    "Copy selection");
     /** A TUI repaints constantly; speak only once it has been quiet this long. */
     private static final long ANNOUNCE_QUIET_MS = 400;
 
@@ -68,6 +130,9 @@ final class TerminalAccessibility {
 
         @Override
         public boolean performAction(int virtualViewId, int action, Bundle arguments) {
+            if (virtualViewId == HOST) {
+                return performHostAction(action, arguments);
+            }
             if (virtualViewId == INPUT_NODE) {
                 return promptAction(action, arguments);
             }
@@ -195,6 +260,116 @@ final class TerminalAccessibility {
         info.addChild(view, INPUT_NODE);
     }
 
+    /**
+     * Adds the selection's name and actions to the host node.
+     *
+     * <p>This is the whole non-touch path. The long press becomes "Select word
+     * at cursor", each handle becomes four move actions, and copy and clear are
+     * actions too, so a switch, Voice Access or a braille keyboard never has to
+     * invent a coordinate. The content description names the range so the
+     * service can say what is selected before the reader acts on it.
+     */
+    void addSelectionTo(AccessibilityNodeInfo info) {
+        info.addAction(SELECT_WORD);
+        info.addAction(SELECT_ROW);
+        if (!view.hasSelection()) {
+            return;
+        }
+        info.setContentDescription(view.selectionDescription());
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_COPY);
+        info.addAction(COPY);
+        info.addAction(START_LEFT);
+        info.addAction(START_RIGHT);
+        info.addAction(START_UP);
+        info.addAction(START_DOWN);
+        info.addAction(END_LEFT);
+        info.addAction(END_RIGHT);
+        info.addAction(END_UP);
+        info.addAction(END_DOWN);
+        info.addAction(CLEAR);
+    }
+
+    /**
+     * Runs a selection action on the host node, returning whether it handled it.
+     *
+     * <p>Both the provider's host node and the view itself route here. A failed
+     * action returns false so a service does not believe a no-op succeeded.
+     */
+    boolean performHostAction(int action, Bundle arguments) {
+        if (action == ACTION_SELECT_WORD_ID) {
+            view.selectWordAtCursor();
+            announceSelection();
+            return true;
+        }
+        if (action == ACTION_SELECT_ROW_ID) {
+            view.selectRow(screen.cursorRow());
+            announceSelection();
+            return true;
+        }
+        if (action == ACTION_CLEAR_ID) {
+            view.clearSelection();
+            announceSelection();
+            return true;
+        }
+        if (action == AccessibilityNodeInfo.AccessibilityAction.ACTION_COPY.getId()
+                || action == ACTION_COPY_ID) {
+            boolean copied = view.copySelection();
+            if (copied) {
+                announce("Selection copied");
+            }
+            return copied;
+        }
+        if (action == ACTION_START_LEFT_ID) {
+            return moveStart(0, -1);
+        }
+        if (action == ACTION_START_RIGHT_ID) {
+            return moveStart(0, 1);
+        }
+        if (action == ACTION_START_UP_ID) {
+            return moveStart(-1, 0);
+        }
+        if (action == ACTION_START_DOWN_ID) {
+            return moveStart(1, 0);
+        }
+        if (action == ACTION_END_LEFT_ID) {
+            return moveEnd(0, -1);
+        }
+        if (action == ACTION_END_RIGHT_ID) {
+            return moveEnd(0, 1);
+        }
+        if (action == ACTION_END_UP_ID) {
+            return moveEnd(-1, 0);
+        }
+        if (action == ACTION_END_DOWN_ID) {
+            return moveEnd(1, 0);
+        }
+        return false;
+    }
+
+    private boolean moveStart(int rowDelta, int colDelta) {
+        boolean moved = view.moveSelectionStart(rowDelta, colDelta);
+        if (moved) {
+            announceSelection();
+        }
+        return moved;
+    }
+
+    private boolean moveEnd(int rowDelta, int colDelta) {
+        boolean moved = view.moveSelectionEnd(rowDelta, colDelta);
+        if (moved) {
+            announceSelection();
+        }
+        return moved;
+    }
+
+    private void announceSelection() {
+        if (!announceOutput) {
+            return;
+        }
+        String description = view.selectionDescription();
+        announce(description.isEmpty() ? "Selection cleared" : description);
+    }
+
     boolean focusForTyping() {
         view.requestFocus();
         InputMethodManager imm = view.getContext().getSystemService(
@@ -253,6 +428,11 @@ final class TerminalAccessibility {
 
     /** A row node: focus is what a reader moves between rows with. */
     private boolean rowAction(int virtualViewId, int row, int action) {
+        if (action == ACTION_SELECT_ROW_ID) {
+            view.selectRow(row);
+            announceSelection();
+            return true;
+        }
         if (action == AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS) {
             if (accessibilityFocusedRow != View.NO_ID) {
                 sendVirtualEvent(AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED,
@@ -293,6 +473,7 @@ final class TerminalAccessibility {
         node.setVisibleToUser(true);
         node.setBoundsInScreen(viewBounds());
         addRowsTo(node);
+        addSelectionTo(node);
         return node;
     }
 
@@ -310,6 +491,7 @@ final class TerminalAccessibility {
         node.addAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);
         node.addAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS);
         node.addAction(AccessibilityNodeInfo.ACTION_CLICK);
+        node.addAction(SELECT_THIS_ROW);
         return node;
     }
 

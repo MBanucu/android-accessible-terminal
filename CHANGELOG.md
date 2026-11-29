@@ -20,10 +20,21 @@ and this project adheres to
   `TerminalView.selectedText()`, `hasSelection()`, `clearSelection()` and
   `copySelection()` are the host API; copy puts exactly `Selection.text()` on the
   clipboard. The whole-screen copy stays separate and still reads `screenText()`.
-  `SelectionTest` grows from eighteen to forty-eight checks, including word/line
-  starts, scrolling, a handle into history, resize and a trimmed history; the
-  device suite gains `selection`, a long-press/handle-drag/copy/fling/resize
-  check through accessibility gestures, with a sample page for it.
+  `SelectionTest` grows from eighteen to sixty-five checks, including word/line
+  starts, scrolling, a handle into history, handle moves without a finger,
+  resize, a trimmed history and the spoken range description; `SelectionCopyTest`
+  pins the clipboard payload; the device suite gains `selection`, a
+  long-press/handle-drag/copy/fling/resize check through accessibility gestures,
+  with a sample page for it.
+
+- Selection without a touchscreen. The view's accessibility node publishes
+  custom actions to select the word at the cursor or the cursor row, move either
+  end of the range in all four directions, copy the range and clear it; every
+  non-blank row node offers "Select this row". While a range is live the host
+  node's content description names its rows, columns and text, and each action
+  announces the new range. The actions call the same `Selection` used by the
+  finger path, so a reader who cannot touch a coordinate still gets the same
+  range and the same `Selection.text()` on the clipboard.
 
 - A terminal cell holds a full code point plus its combining marks, not one
   `char`. `e` followed by U+0301 is one cell, copies and is announced as the

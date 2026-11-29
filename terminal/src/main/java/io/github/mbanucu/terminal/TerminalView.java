@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
@@ -181,7 +182,7 @@ public final class TerminalView extends View {
             touchDragging = false;
             selection.selectWordOrLineAt(rowAt(touchDownY), columnAt(touchDownX));
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-            invalidate();
+            selectionChanged();
         }
     };
 
@@ -338,7 +339,57 @@ public final class TerminalView extends View {
             return;
         }
         selection.clear();
+        selectionChanged();
+    }
+
+    /**
+     * Selects the word at the view's cursor, or its line on a blank cell.
+     *
+     * <p>This is the long press without a finger: the accessibility actions call
+     * it so a reader who cannot touch a coordinate still has a starting point
+     * for a range. A blank cell selects its line, the same rule the touch path
+     * uses, so there is one selection convention rather than two.
+     */
+    boolean selectWordAtCursor() {
+        selection.selectWordOrLineAt(screen.cursorRow(), screen.cursorCol());
+        selectionChanged();
+        return true;
+    }
+
+    /** Selects one visible row, for the action on a row node. */
+    void selectRow(int row) {
+        selection.selectLineAt(row);
+        selectionChanged();
+    }
+
+    /** Moves the range's first cell by one step, for a service with no handle. */
+    boolean moveSelectionStart(int rowDelta, int colDelta) {
+        if (selection.isEmpty()) {
+            return false;
+        }
+        selection.moveStart(rowDelta, colDelta);
+        selectionChanged();
+        return true;
+    }
+
+    /** Moves the range's last cell by one step, for a service with no handle. */
+    boolean moveSelectionEnd(int rowDelta, int colDelta) {
+        if (selection.isEmpty()) {
+            return false;
+        }
+        selection.moveEnd(rowDelta, colDelta);
+        selectionChanged();
+        return true;
+    }
+
+    /** Names the selected range for a content description; empty with no selection. */
+    String selectionDescription() {
+        return selection.describe();
+    }
+
+    private void selectionChanged() {
         invalidate();
+        accessibility.contentChanged();
     }
 
     /**
@@ -1173,7 +1224,7 @@ public final class TerminalView extends View {
                 if (handleDragging) {
                     handleDragging = false;
                     recycleVelocity();
-                    invalidate();
+                    selectionChanged();
                     return true;
                 }
                 if (longPressSelected) {
@@ -1342,6 +1393,21 @@ public final class TerminalView extends View {
         super.onInitializeAccessibilityNodeInfo(info);
         info.setClassName(TerminalView.class.getName());
         accessibility.addRowsTo(info);
+        accessibility.addSelectionTo(info);
+    }
+
+    /**
+     * Runs the selection actions for a framework that dispatches them to the
+     * view rather than the node provider. The provider's host node routes the
+     * same action ids through {@link TerminalAccessibility}, so a service sees
+     * one action list and either path works.
+     */
+    @Override
+    public boolean performAccessibilityAction(int action, Bundle arguments) {
+        if (accessibility.performHostAction(action, arguments)) {
+            return true;
+        }
+        return super.performAccessibilityAction(action, arguments);
     }
 
     /** The row height the accessibility bounds are measured with. */

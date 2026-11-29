@@ -414,6 +414,11 @@ accessibility settings back afterwards.
   callback is the whole contract between the view and the program.
 - **Not verified against TalkBack**, only against an `AccessibilityService`
   probe, on one device (Android 15, API 35).
+- **Not free of Android's process accounting.** A session started through
+  `RUN_COMMAND` outlives `am force-stop`, and a Termux app is killed wholesale
+  when it crosses 32 phantom processes. The design compensates on both sides;
+  [docs/platform-limits.md](docs/platform-limits.md) records what was observed,
+  what the code does about it, and which part only adb can change.
 
 ## Changelog
 

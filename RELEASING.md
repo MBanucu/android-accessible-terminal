@@ -64,7 +64,11 @@ gh secret set SIGNING_PASSWORD   # only for a passphrase-protected key
 ```
 
 A GitHub secret cannot hold an empty value, so an unprotected key simply has no
-`SIGNING_PASSWORD` secret; the build signs with an empty passphrase then.
+`SIGNING_PASSWORD` secret; the build signs with an empty passphrase then. The
+workflow's "Check the release secrets are present" step requires only
+`MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD` and `SIGNING_KEY`, and
+`build.gradle.kts` passes `SIGNING_PASSWORD` to `useInMemoryPgpKeys` as `""` when
+the secret is unset. A passphrase-protected key keeps working: set the secret.
 
 ## Publishing a version
 
@@ -92,6 +96,26 @@ version is read from the ref, and a `version` input that disagrees with it fails
 the run before anything is uploaded — otherwise a dispatch from one tag could
 publish that tree under another number, which Central makes permanent. A run
 started from a branch fails for the same reason.
+
+The decision lives in [`tools/release-version.sh`](tools/release-version.sh), not
+in the workflow YAML. The `guard` job checks out only `tools/` from the commit
+that supplied the workflow file, runs
+
+```bash
+version=$(tools/release-version.sh "$GITHUB_REF" "$INPUT_VERSION")
+```
+
+and only then does the release job check out the tag. The script prints the bare
+version on success. It exits non-zero, printing nothing, when the ref is a branch
+(only a tag can publish), when the tag is not `major.minor.patch` (a leading `v`
+is accepted and stripped), or when the input names a different version. Both
+publishing jobs declare `needs: guard`, so a bad dispatch leaves the run failed
+with no build or upload step started.
+
+`test/test_release_version.py` covers those cases and checks that the guard
+still precedes every build and upload command in the workflow; CI runs it with
+the other tests in the probe job. Do not move the check back into a step or let
+`inputs.version` decide the version.
 
 ### The accessibility probe artifact
 

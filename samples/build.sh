@@ -4,6 +4,11 @@
 #   bash samples/build.sh native-terminal
 #   bash samples/build.sh all            # native-terminal and the probe
 #   bash samples/build.sh a11y-probe     # compatibility: ../a11y-probe/build.sh
+#   NATIVE_ABIS=x86_64 bash samples/build.sh native-terminal
+#   NATIVE_ABIS='arm64-v8a x86_64' bash samples/build.sh native-terminal
+#
+# NATIVE_ABIS is the list of ABIs a native sample is built for (default
+# arm64-v8a, the phone). The hosted emulator needs x86_64 in the same APK.
 #
 # The point of these samples is to be readable and runnable on the device this
 # repository was written on, where Gradle's aapt2 has no aarch64 build. The build
@@ -135,6 +140,7 @@ if grep -rq 'io\.github\.mbanucu\.terminal' "$dir" 2>/dev/null; then
     sources+=("--sources" "$root/terminal/src/main/java")
 fi
 dependency=()
+classpath=()
 if grep -rq 'io\.github\.mbanucu\.screenstream' "$dir" 2>/dev/null; then
     # A fetch that fails must stop the build here: without this the tool goes on
     # to javac with the dependency missing and reports its symbols as errors.
@@ -145,26 +151,140 @@ if grep -rq 'io\.github\.mbanucu\.screenstream' "$dir" 2>/dev/null; then
     # Resolve the names, and dex the library into the APK: a Gradle app would get
     # both from one `implementation` line.
     dependency=(--classpath "$stream" --include "$stream")
+    classpath=("$stream")
 fi
 
-# --- resources, assets and native ----------------------------------------------
-extra=()
-[ -d "$dir/res" ] && extra+=(--res "$dir/res")
-[ -d "$dir/assets" ] && extra+=(--assets "$dir/assets")
-if [ -d "$dir/jni" ]; then
+# --- native ABIs ---------------------------------------------------------------
+# A sample's jni/*.c used to be compiled for one target, arm64-v8a, which is the
+# phone. The hosted emulator is x86_64, and System.loadLibrary("native_terminal")
+# fails there on an arm64-only lib/ directory, so the suite reported an ABI
+# mismatch as a pty failure. NATIVE_ABIS names the targets to build:
+#
+#   bash samples/build.sh native-terminal                           # arm64-v8a, the phone
+#   NATIVE_ABIS=x86_64 bash samples/build.sh native-terminal        # one ABI
+#   NATIVE_ABIS='arm64-v8a x86_64' bash samples/build.sh native-terminal  # both
+#
+# One ABI stays the tool's --jni path and is the build the phone has always had.
+# Several ABIs are composed from the same tool's link/compile/dex/package/sign
+# commands: termux-apkbuild 1.2.1 builds one --abi per run, and its package
+# command is what puts every lib/<abi>/ into one APK.
+min_sdk=24
+version_code=1
+version_name=1.0
+native_abis=${NATIVE_ABIS:-arm64-v8a}
+# A comma is how a shell user usually writes a list; spaces are how the loop reads it.
+native_abis=${native_abis//,/ }
+read -r -a abis <<<"$native_abis"
+[ ${#abis[@]} -gt 0 ] || { echo "NATIVE_ABIS names no ABI" >&2; exit 1; }
+for abi in "${abis[@]}"; do
+    case $abi in
+        armeabi-v7a|arm64-v8a|x86|x86_64) ;;
+        *) echo "unknown ABI '$abi' in NATIVE_ABIS (armeabi-v7a, arm64-v8a, x86, x86_64)" >&2
+           exit 1 ;;
+    esac
+done
+
+# The compiler for a multi-ABI build. CC wins. Otherwise an explicit NDK is used,
+# which is what makes an x86_64 host build possible - the host's own clang has no
+# Android sysroot - and a Termux clang, which does, is the fallback.
+native_cc() {
+    local ndk host
+    if [ -n "${CC:-}" ]; then
+        printf '%s\n' "$CC"
+        return 0
+    fi
+    ndk=${ANDROID_NDK:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}
+    if [ -n "$ndk" ]; then
+        host=linux-x86_64
+        [ "$(uname -s)" = Darwin ] && host=darwin-x86_64
+        if [ -x "$ndk/toolchains/llvm/prebuilt/$host/bin/clang" ]; then
+            printf '%s\n' "$ndk/toolchains/llvm/prebuilt/$host/bin/clang"
+            return 0
+        fi
+        echo "ANDROID_NDK=$ndk has no toolchains/llvm/prebuilt/$host/bin/clang" >&2
+        return 1
+    fi
+    if command -v clang >/dev/null 2>&1; then
+        printf 'clang\n'
+        return 0
+    fi
+    echo "no CC, no ANDROID_NDK and no clang in PATH; a native sample needs one" >&2
+    return 1
+}
+
+# The same flags the tool's --jni path uses, so the arm64 library is built the
+# same way; only the compiler is chosen here. Termux keeps jni.h in its prefix,
+# while an NDK clang brings its own sysroot, so the include is Termux's only.
+build_native() { # abi output
+    local abi=$1 out=$2 cc
+    local -a include=()
+    cc=$(native_cc) || exit 1
+    mkdir -p "$(dirname "$out")"
+    echo "== $app: clang $abi -> $out" >&2
+    [ -n "${PREFIX:-}" ] && include=(-I "$PREFIX/include")
+    "$cc" --target="${abi}-linux-android${min_sdk}" -fPIC -shared -O2 \
+        ${include[@]+"${include[@]}"} -o "$out" "$dir"/jni/*.c
     # Termux's clang adds a runpath into the Termux prefix; it does not exist in
     # an app's mount namespace, so the loader skips it. Nothing here links against
     # a library an app cannot load: bionic's libc carries openpty.
-    extra+=(--jni "$dir/jni" --jni-name "$app")
-fi
+    if command -v patchelf >/dev/null 2>&1; then
+        patchelf --remove-rpath "$out" || true
+    fi
+}
 
 mkdir -p "$here/out"
-"$apkbuild" apk \
-    --manifest "$dir/AndroidManifest.xml" \
-    "${sources[@]}" "${dependency[@]}" "${extra[@]}" \
-    --release 17 --min-sdk 24 --target-sdk "$api" \
-    --version-code 1 --version-name 1.0 \
-    --out "$here/out/$app.apk"
+if [ -d "$dir/jni" ] && [ ${#abis[@]} -gt 1 ]; then
+    # The tool's dex command takes one input and no includes, so a sample that
+    # needs both an --include jar and several ABIs has to wait for a release of
+    # the tool. Nothing in this repository does today.
+    if [ ${#dependency[@]} -gt 0 ]; then
+        echo "$app uses --include, which the multi-ABI path cannot dex yet;" \
+            "build one ABI with NATIVE_ABIS instead" >&2
+        exit 1
+    fi
+    work=$(mktemp -d "${TMPDIR:-/tmp}/$app.XXXXXX")
+    trap 'rm -rf "$work"' EXIT
+    mkdir -p "$work/gen" "$work/lib"
+    jni_name=$(printf '%s' "$app" | tr '-' '_')
+    for abi in "${abis[@]}"; do
+        build_native "$abi" "$work/lib/$abi/lib$jni_name.so"
+    done
+
+    echo "== $app: aapt2 link, javac, d8 and package for ${abis[*]}" >&2
+    link_extra=()
+    [ -d "$dir/res" ] && link_extra+=(--res "$dir/res")
+    [ -d "$dir/assets" ] && link_extra+=(--assets "$dir/assets")
+    "$apkbuild" link \
+        --manifest "$dir/AndroidManifest.xml" \
+        ${link_extra[@]+"${link_extra[@]}"} \
+        --java "$work/gen" \
+        --min-sdk "$min_sdk" --target-sdk "$api" \
+        --version-code "$version_code" --version-name "$version_name" \
+        --out "$work/base.apk"
+    "$apkbuild" compile \
+        "${sources[@]}" --sources "$work/gen" \
+        ${classpath[@]+--classpath "${classpath[@]}"} \
+        --release 17 --out "$work/classes"
+    "$apkbuild" dex --in "$work/classes" --min-sdk "$min_sdk" \
+        ${classpath[@]+--classpath "${classpath[@]}"} \
+        --out "$work/dex"
+    "$apkbuild" package --base "$work/base.apk" --dex "$work/dex" \
+        --lib "$work/lib" --out "$work/unaligned.apk"
+    "$apkbuild" sign --in "$work/unaligned.apk" --out "$here/out/$app.apk"
+else
+    extra=()
+    [ -d "$dir/res" ] && extra+=(--res "$dir/res")
+    [ -d "$dir/assets" ] && extra+=(--assets "$dir/assets")
+    if [ -d "$dir/jni" ]; then
+        extra+=(--jni "$dir/jni" --jni-name "$app" --abi "${abis[0]}")
+    fi
+    "$apkbuild" apk \
+        --manifest "$dir/AndroidManifest.xml" \
+        "${sources[@]}" "${dependency[@]}" "${extra[@]}" \
+        --release 17 --min-sdk "$min_sdk" --target-sdk "$api" \
+        --version-code "$version_code" --version-name "$version_name" \
+        --out "$here/out/$app.apk"
+fi
 
 # --- adb ----------------------------------------------------------------------
 # A build is usually followed by an install, and the wireless-debugging port

@@ -16,6 +16,21 @@ bash samples/build.sh a11y-probe     # compatibility: runs ../a11y-probe/build.s
 bash a11y-probe/build.sh             # -> out/a11y-probe-<version>.apk
 ```
 
+A sample with `jni/*.c` is built for `arm64-v8a` by default, which is the phone.
+`NATIVE_ABIS` adds targets; the hosted emulator needs `x86_64` in the same APK:
+
+```bash
+NATIVE_ABIS=x86_64 bash samples/build.sh native-terminal
+NATIVE_ABIS='arm64-v8a x86_64' bash samples/build.sh all
+```
+
+One ABI stays the pinned tool's `--jni` path. Two or more are compiled by the
+NDK clang (`$ANDROID_NDK/toolchains/llvm/prebuilt/*/bin/clang`, or `CC`) and
+packaged by the tool's link/compile/dex/package/sign commands into one APK with
+`lib/<abi>/`. The x86_64 build is for API 35 compatibility checks in
+[`ci/emulator-e2e.sh`](../ci/emulator-e2e.sh); it is not the phone and not the
+release gate.
+
 Conventions the script relies on, so no build file is needed:
 
 | path | meaning |

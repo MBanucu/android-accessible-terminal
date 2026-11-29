@@ -10,6 +10,35 @@ and this project adheres to
 
 ### Added
 
+- A native sample build is ABI-aware. `samples/build.sh` still builds
+  `arm64-v8a` by default through the pinned tool's `--jni` path, so the phone APK
+  is unchanged; `NATIVE_ABIS='arm64-v8a x86_64'` compiles each target with the
+  NDK clang (`$CC` or `$ANDROID_NDK/.../clang`) and packages one `lib/<abi>/`
+  per ABI with the tool's link/compile/dex/package/sign commands. A sample that
+  needs both `--include` and several ABIs fails with a clear message instead of
+  growing a d8 step of its own. `test/test_build_abis.py` pins the single-ABI
+  default and the composed multi-ABI call order with a fake tool and compiler.
+
+- A post-merge `emulator-e2e` workflow runs `bash samples/e2e.sh --no-record` on
+  an API 35 `google_apis` x86_64 AVD with `hw.lcd.width=1440`,
+  `hw.lcd.height=3200` and `hw.lcd.density=560` in the AVD config (411×914 dp,
+  the XPLORE 2's logical display). `ci/emulator-e2e.sh` is the sequence: the
+  pinned debuggable Termux universal APK, `allow-external-apps=true` through
+  `run-as`, the `RUN_COMMAND` grant, both ABIs, the app and the probe. A missing
+  emulator, no KVM, a non-x86_64 runtime, another display profile, a missing
+  Termux and an exit 77 all fail the run, and the x86_64 `libnative_terminal.so`
+  must load before the suite starts. This is API 35 x86_64 compatibility
+  coverage, not the Blackview XPLORE 2; the self-hosted `android-device` job
+  stays the exact-device release gate, and arm64 is not weakened.
+
+- `test/test_emulator_e2e.py` checks the wrapper with a fake `adb`, no emulator
+  and no KVM: emulator selection, refusal of a physical serial, non-x86_64 and
+  wrong-display refusal, missing Termux, exit 77 as a failure, and the
+  `dumpsys`/`wm size`/`wm density` parsers as pure functions.
+  `test/test_emulator_script.py` guards the action's one-line `script:` and the
+  one-line AVD display edit, and fails on the multi-line shapes that
+  `android-emulator-runner` would split into separate shells.
+
 - Touch selection and copy. A long press selects the word under the finger, or
   the line when it lands on a blank cell; two blue handles at the range's ends
   extend it across the grid and, dragged past the edge, into history. The

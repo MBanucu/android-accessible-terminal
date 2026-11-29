@@ -226,6 +226,43 @@ android {
 }
 ```
 
+## Emulator coverage
+
+`.github/workflows/emulator-e2e.yml` runs `bash samples/e2e.sh --no-record` on
+every push to `main` and on `workflow_dispatch`, inside a fresh API 35
+`google_apis` x86_64 AVD. The AVD's config sets `hw.lcd.width=1440`,
+`hw.lcd.height=3200` and `hw.lcd.density=560` before the emulator starts, which
+is 411×914 dp — the XPLORE 2's logical display — and the script verifies that
+profile instead of resizing at test time. [ci/emulator-e2e.sh](ci/emulator-e2e.sh)
+fails on a missing emulator, missing KVM, a non-x86_64 runtime, a different
+display profile, a missing Termux and an exit 77 from the suite; a skip is never
+green. It installs the pinned debuggable Termux universal APK, writes
+`allow-external-apps=true` through `run-as`, builds `libnative_terminal.so` for
+`arm64-v8a` and `x86_64`, installs the app and the probe, and checks that the
+x86_64 library loads before the suite starts.
+
+This job is **API 35 x86_64 compatibility coverage, not a Blackview XPLORE 2**.
+It cannot reproduce the Dimensity 8300, DokeOS 4.2, the MediaTek encoder, the
+camera, Wi-Fi 6E, NFC, IR or 120 Hz, and it does not run on a pull request: the
+first evidence is the run on `main` after the merge. The release gate remains the
+self-hosted `android-device` job on the exact phone (arm64, real Termux), where
+arm64 and the device suite stay verified. The x86_64 library uses the same
+`forkpty` path, not a stub, so a green run is about the same code.
+
+The targets come from `NATIVE_ABIS`, which defaults to `arm64-v8a` (the phone)
+and is opt-in for more than one (`NATIVE_ABIS='arm64-v8a x86_64'`, or
+`NATIVE_ABIS=x86_64` for the emulator alone). A single ABI is still the tool's
+`--jni` path, so the arm64 APK is built the way it always was. To run the
+wrapper by hand against an attached emulator:
+
+```bash
+bash ci/emulator-e2e.sh --preflight   # the fail-closed device checks only
+bash ci/emulator-e2e.sh               # Termux, both APKs, then samples/e2e.sh
+```
+
+The suite's recording stays off (`--no-record`); `STREAM=1` and `VIDEO=1` are
+not used there, and the only screenshot is the wrapper's own on failure.
+
 ## Use
 
 ```java
@@ -413,7 +450,10 @@ accessibility settings back afterwards.
   session are both in the sample, and both are the caller's business. The size
   callback is the whole contract between the view and the program.
 - **Not verified against TalkBack**, only against an `AccessibilityService`
-  probe, on one device (Android 15, API 35).
+- **Not verified against TalkBack**, only against an `AccessibilityService`
+  probe, on one phone (Android 15, API 35) and, for API 35 x86_64 compatibility
+  only, on the hosted emulator described above. Passes there are not a TalkBack
+  pass and not a Blackview XPLORE 2 pass.
 - **Not free of Android's process accounting.** A session started through
   `RUN_COMMAND` outlives `am force-stop`, and a Termux app is killed wholesale
   when it crosses 32 phantom processes. The design compensates on both sides;

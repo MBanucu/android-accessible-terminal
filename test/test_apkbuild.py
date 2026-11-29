@@ -92,8 +92,11 @@ class BuildScriptTests(unittest.TestCase):
     def test_the_samples_keep_their_conventions(self):
         samples = self.texts["samples/build.sh"]
         # The dispatch cases are the command line the README and the e2e suite use.
-        for case in ("all)", "a11y-probe)", "test|--test)"):
+        for case in ("all)", "a11y-probe)"):
             self.assertIn(case, samples)
+        # 'test' used to exec test/local-build.sh, a script this repository does
+        # not have; building them all is 'bash samples/build.sh all'.
+        self.assertNotIn("local-build", samples)
         self.assertIn('--out "$here/out/$app.apk"', samples)
         # A native sample names its library after the app, not after jni/.
         self.assertIn('--jni-name "$app"', samples)

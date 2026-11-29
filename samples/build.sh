@@ -2,7 +2,7 @@
 # Builds one sample app into samples/out/<app>.apk without Gradle.
 #
 #   bash samples/build.sh native-terminal
-#   bash test/local-build.sh --samples   # builds them all, then runs their checks
+#   bash samples/build.sh all            # native-terminal and the probe
 #   bash samples/build.sh a11y-probe     # compatibility: ../a11y-probe/build.sh
 #
 # The point of these samples is to be readable and runnable on the device this
@@ -120,12 +120,6 @@ case "$app" in
         # artifact. This path stays so the old command keeps working.
         shift
         exec bash "$root/a11y-probe/build.sh" "$@"
-        ;;
-    test|--test)
-        shift
-        # One entry for every suite. A second copy of the build order here is how
-        # this script and the repository's build loop drifted apart.
-        exec bash "$root/test/local-build.sh" --samples "$@"
         ;;
 esac
 app=${1:?usage: build.sh <app directory>}

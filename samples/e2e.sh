@@ -4,7 +4,7 @@
 # tree it dumps), and the assertions are the events and rows it is given. Nothing
 # here taps a coordinate or types with `input text`.
 #
-#   bash test/local-build.sh --samples    # builds both APKs, then runs this suite
+#   bash samples/build.sh all             # builds both APKs, then run this suite
 #   bash samples/e2e.sh                   # the fast checks (APKs already installed)
 #   bash samples/e2e.sh --only tui-echo   # just one check
 #   bash samples/e2e.sh --only pty,tui-bg # several checks, one install

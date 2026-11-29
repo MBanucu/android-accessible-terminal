@@ -26,6 +26,17 @@ java = "17"
 # refuses to replace a version, so the tag is the source of truth there.
 projectVersion = "0.2.0"
 
+# The published Termux RUN_COMMAND contract consumed by the sample app. The
+# Gradle-free samples/build.sh cannot read this file, so it repeats these
+# versions as its defaults; test/test_termux_run_command.py fails if the two
+# disagree. The AAR declares minSdk 21, below the sample's 24.
+termuxRunCommand = "0.1.0"
+termuxResult = "0.1.0"
+
+[libraries]
+termux-run-command = { module = "io.github.mbanucu:termux-run-command", version.ref = "termuxRunCommand" }
+termux-result = { module = "io.github.mbanucu:termux-result", version.ref = "termuxResult" }
+
 [plugins]
 android-library = { id = "com.android.library", version.ref = "agp" }
 nmcp = { id = "com.gradleup.nmcp", version.ref = "nmcp" }

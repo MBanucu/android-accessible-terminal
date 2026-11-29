@@ -15,8 +15,9 @@ aapt2/javac/d8/package/sign steps. Those are
 [termux-apkbuild](https://github.com/MBanucu/termux-apkbuild), vendored verbatim
 under `third_party/termux-apkbuild` and pinned at the version in its `VERSION`
 file. What stays in each script is what is this repository's: the sample
-directory conventions, the screenstream AAR with its published checksum, and the
-probe's canonical and legacy manifests.
+directory conventions, the screenstream AAR and the termux-run-command AAR with
+its termux-result JAR (each with its published checksum), and the probe's
+canonical and legacy manifests.
 
 ```bash
 third_party/termux-apkbuild/bin/apkbuild version
@@ -58,10 +59,12 @@ tool's default).
 The `x86_64` target exists for
 [`ci/emulator-e2e.sh`](../ci/emulator-e2e.sh) and its post-merge API 35
 `google_apis` x86_64 job. That is compatibility coverage; the arm64 phone stays
-the verified target (see "Emulator coverage" in the README). A sample that uses
-`--include` plus more than one ABI fails with a message: the vendored tool's
-`dex` command has no `--include`, and inventing a d8 step here would break the
-"the tool does the build steps" rule. No sample in this repository does.
+the verified target (see "Emulator coverage" in the README).
+
+The vendored tool's `dex` command takes one input and has no `--include`, so the
+multi-ABI path merges the sample's compiled classes with its published
+`--include` jars into that one input before calling the tool. d8 still runs
+inside the tool; the merge is packaging, not a build step of this repository.
 
 ## What was verified here
 
@@ -193,6 +196,7 @@ registered; the `termux` job in `ci.yml` is skipped until then.
 | `compileSdk`, `minSdk`, `buildTools` | Gradle, CI's `sdkmanager`, `scripts/versions.sh` |
 | `java` | the AAR's compile options |
 | `projectVersion` | Gradle; `-PVERSION_NAME` and `-Pversion` override it |
+| `termuxRunCommand`, `termuxResult` | the sample's published Termux intent contract; `samples/build.sh` repeats the values for the Gradle-free build |
 
 The file has no literal versions in `build.gradle.kts`; plugin aliases are
 `libs.plugins.android.library`, `libs.plugins.nmcp` and

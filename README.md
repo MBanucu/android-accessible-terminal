@@ -182,9 +182,13 @@ drives every action against the probe's own fixture screen.
 Gradle (the steps are the pinned `third_party/termux-apkbuild`; see
 [docs/termux-build.md](docs/termux-build.md)), and `bash samples/e2e.sh` drives
 them on a connected device. The first
-sample build needs the network once: the screen stream is a dependency taken from
-Maven Central (`io.github.mbanucu:screenstream`, pinned by `SCREENSTREAM_VERSION`)
-and cached under `samples/out/m2`, not a directory in this repository.
+sample build needs the network once: the screen stream and the sample's Termux
+intent contract are dependencies taken from Maven Central
+(`io.github.mbanucu:screenstream`, pinned by `SCREENSTREAM_VERSION`;
+`io.github.mbanucu:termux-run-command` and its `termux-result` dependency,
+pinned by `TERMUX_CMD_VERSION`/`TERMUX_RESULT_VERSION` and by
+`gradle/libs.versions.toml`) and cached under `samples/out/m2`, not a directory
+in this repository.
 
 The Gradle build needs JDK 17 or newer and an Android SDK. On Termux, one
 command resolves `$HOME/android-sdk`, points AGP at Termux's bionic `aapt2` and

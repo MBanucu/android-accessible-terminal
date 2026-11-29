@@ -15,7 +15,7 @@
 # itself is not this repository's: it is the shared, pinned
 # third_party/termux-apkbuild (aapt2 link, javac, d8, zip, zipalign, apksigner).
 # What stays here is what is a sample's: the directory conventions, the
-# screenstream dependency, the terminal sources, and the last adb lookup.
+# published dependencies, the terminal sources, and the last adb lookup.
 #
 # Conventions, so each app stays a directory of files and no build config:
 #   AndroidManifest.xml   the manifest
@@ -27,10 +27,12 @@
 #                         libnative_terminal.so, so System.loadLibrary("native_terminal"))
 #
 # A dependency that is published is taken from Maven Central, the way a Gradle app
-# would take it: the screenstream AAR, fetched once into samples/out/m2 and checked
-# against the .sha1 the repository serves. SCREENSTREAM_VERSION pins which version;
-# a change to the library has to be published before a sample can build against it.
-# The terminal module has no release, so its sources are still compiled in.
+# would take it, fetched once into samples/out/m2 and checked against the .sha1 the
+# repository serves: the screenstream AAR for the probe, and the sample's Termux
+# intent contract (termux-run-command AAR plus its termux-result JAR). The version
+# variables pin which release; a change to a library has to be published before a
+# sample can build against it. The terminal module has no release, so its sources
+# are still compiled in.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -47,59 +49,76 @@ for tool in python3 curl sha1sum; do
     command -v "$tool" >/dev/null || { echo "missing $tool" >&2; exit 1; }
 done
 
+# The published Termux contract the sample runs through. gradle/libs.versions.toml
+# owns these values; a Gradle-free build cannot read the catalog, so the defaults
+# above are repeated here and test/test_termux_run_command.py fails if they drift.
+TERMUX_CMD_VERSION=${TERMUX_CMD_VERSION:-0.1.0}
+TERMUX_RESULT_VERSION=${TERMUX_RESULT_VERSION:-0.1.0}
+
 # --- published dependencies ----------------------------------------------------
-# An AAR is a zip with classes.jar inside; without Gradle the two steps it would
-# do are: put classes.jar on the compile classpath, and hand it to d8 as a jar to
-# dex (the tool's --classpath and --include). The sha1 check is not ceremony: the
-# build is taking code from the network instead of from this checkout, so it
-# verifies it got the artifact the repository advertises.
+# An AAR is a zip with classes.jar inside; a plain JAR is already that. Without
+# Gradle the two steps either would do are: put it on the compile classpath, and
+# hand it to d8 as a jar to dex (the tool's --classpath and --include). The sha1
+# check is not ceremony: the build is taking code from the network instead of
+# from this checkout, so it verifies it got the artifact the repository
+# advertises.
+fetch_published() { # group artifact version extension destination
+    local group=$1 artifact=$2 version=$3 extension=$4 dest=$5
+    local dir
+    dir=$(dirname "$dest")
+    # A shared CI egress IP gets 429 from repo1 often enough that a single
+    # download is not reliable. Try Google's Maven Central mirror first, then
+    # the canonical host; each URL is retried and the checksum is still from
+    # the same repository that served the artifact.
+    local bases=(
+        https://maven-central.storage-download.googleapis.com/maven2
+        https://repo1.maven.org/maven2
+    )
+    local base='' ok=''
+    echo "== $artifact $version: Maven Central ==" >&2
+    mkdir -p "$dir"
+    # Every step is checked rather than trusted to `set -e`: a command
+    # substitution runs with errexit cleared, so inside one a failed download
+    # would fall through and leave this function returning a path to nothing.
+    for base in "${bases[@]}"; do
+        if curl --fail --silent --show-error --location \
+                --retry 4 --retry-delay 2 --retry-max-time 60 \
+                -o "$dest" \
+                "$base/${group//.//}/$artifact/$version/$artifact-$version.$extension"; then
+            ok=1
+            break
+        fi
+        echo "$artifact $version is not at $base" >&2
+    done
+    if [ -z "$ok" ]; then
+        rm -f "$dest"
+        rmdir "$dir" 2>/dev/null || true
+        return 1
+    fi
+    local want got
+    if ! want=$(curl --fail --silent --show-error --location \
+            --retry 4 --retry-delay 2 --retry-max-time 60 \
+            "$base/${group//.//}/$artifact/$version/$artifact-$version.$extension.sha1"); then
+        echo "$artifact-$version.$extension: the repository publishes no sha1" >&2
+        rm -f "$dest"
+        return 1
+    fi
+    got=$(sha1sum "$dest" | cut -d' ' -f1)
+    if [ "$want" != "$got" ]; then
+        echo "$artifact-$version.$extension: sha1 $got, repository says $want" >&2
+        rm -f "$dest"
+        return 1
+    fi
+}
+
 fetch_aar() {
     local group=$1 artifact=$2 version=$3
     local dir=$here/out/m2/${group//.//}/$artifact/$version
+    local aar=$dir/$artifact-$version.aar
     local jar=$dir/$artifact-$version-classes.jar
     if [ ! -f "$jar" ]; then
-        # A shared CI egress IP gets 429 from repo1 often enough that a single
-        # download is not reliable. Try Google's Maven Central mirror first, then
-        # the canonical host; each URL is retried and the checksum is still from
-        # the same repository that served the AAR.
-        local bases=(
-            https://maven-central.storage-download.googleapis.com/maven2
-            https://repo1.maven.org/maven2
-        )
-        local base='' ok=''
-        echo "== $artifact $version: Maven Central ==" >&2
-        mkdir -p "$dir"
-        # Every step is checked rather than trusted to `set -e`: a command
-        # substitution runs with errexit cleared, so inside one a failed download
-        # would fall through and leave this function returning a path to nothing.
-        for base in "${bases[@]}"; do
-            if curl --fail --silent --show-error --location \
-                    --retry 4 --retry-delay 2 --retry-max-time 60 \
-                    -o "$dir/$artifact-$version.aar" \
-                    "$base/${group//.//}/$artifact/$version/$artifact-$version.aar"; then
-                ok=1
-                break
-            fi
-            echo "$artifact $version is not at $base" >&2
-        done
-        if [ -z "$ok" ]; then
-            rmdir "$dir" 2>/dev/null
-            return 1
-        fi
-        local want got
-        if ! want=$(curl --fail --silent --show-error --location \
-                --retry 4 --retry-delay 2 --retry-max-time 60 \
-                "$base/${group//.//}/$artifact/$version/$artifact-$version.aar.sha1"); then
-            echo "$artifact-$version.aar: the repository publishes no sha1" >&2
-            return 1
-        fi
-        got=$(sha1sum "$dir/$artifact-$version.aar" | cut -d' ' -f1)
-        if [ "$want" != "$got" ]; then
-            echo "$artifact-$version.aar: sha1 $got, repository says $want" >&2
-            rm -f "$dir/$artifact-$version.aar"
-            return 1
-        fi
-        if ! python3 - "$dir/$artifact-$version.aar" "$jar" <<'EOF'
+        fetch_published "$group" "$artifact" "$version" aar "$aar" || return 1
+        if ! python3 - "$aar" "$jar" <<'EOF'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as aar, open(sys.argv[2], 'wb') as jar:
     jar.write(aar.read('classes.jar'))
@@ -111,6 +130,48 @@ EOF
         fi
     fi
     printf '%s' "$jar"
+}
+
+fetch_jar() {
+    local group=$1 artifact=$2 version=$3
+    local dir=$here/out/m2/${group//.//}/$artifact/$version
+    local jar=$dir/$artifact-$version.jar
+    if [ ! -f "$jar" ]; then
+        fetch_published "$group" "$artifact" "$version" jar "$jar" || return 1
+    fi
+    printf '%s' "$jar"
+}
+
+# The tool's dex command takes one input and one classpath file, so related jars
+# are merged into the one the tool is given. d8 still runs inside the tool; this
+# is packaging, not a build step of our own. META-INF is skipped so a dependency's
+# index does not stand in for the sample's.
+merge_jars() { # out classes-dir include...
+    local out=$1 classes=$2
+    shift 2
+    python3 - "$out" "$classes" "$@" <<'EOF'
+import os, sys, zipfile
+out, classes, jars = sys.argv[1], sys.argv[2], sys.argv[3:]
+seen = set()
+with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as dest:
+    for base, _, files in os.walk(classes):
+        for name in sorted(files):
+            path = os.path.join(base, name)
+            arc = os.path.relpath(path, classes)
+            if arc in seen:
+                continue
+            seen.add(arc)
+            dest.write(path, arc)
+    for jar in jars:
+        with zipfile.ZipFile(jar) as src:
+            for item in src.infolist():
+                if item.is_dir() or item.filename.startswith('META-INF/'):
+                    continue
+                if item.filename in seen:
+                    continue
+                seen.add(item.filename)
+                dest.writestr(item, src.read(item.filename))
+EOF
 }
 
 app=${1:-}
@@ -141,6 +202,7 @@ if grep -rq 'io\.github\.mbanucu\.terminal' "$dir" 2>/dev/null; then
 fi
 dependency=()
 classpath=()
+includes=()
 if grep -rq 'io\.github\.mbanucu\.screenstream' "$dir" 2>/dev/null; then
     # A fetch that fails must stop the build here: without this the tool goes on
     # to javac with the dependency missing and reports its symbols as errors.
@@ -150,8 +212,37 @@ if grep -rq 'io\.github\.mbanucu\.screenstream' "$dir" 2>/dev/null; then
     fi
     # Resolve the names, and dex the library into the APK: a Gradle app would get
     # both from one `implementation` line.
-    dependency=(--classpath "$stream" --include "$stream")
-    classpath=("$stream")
+    dependency+=(--classpath "$stream" --include "$stream")
+    classpath+=(--classpath "$stream")
+    includes+=("$stream")
+fi
+if grep -rq 'io\.github\.mbanucu\.termux' "$dir" 2>/dev/null; then
+    # termux-run-command is an AAR and termux-result its published JAR
+    # dependency; the POM declares that pair, so a Gradle build would resolve and
+    # dex both from one line. Here both are named, fetched and checked.
+    if ! run_command=$(fetch_aar io.github.mbanucu termux-run-command "$TERMUX_CMD_VERSION"); then
+        echo "could not get termux-run-command $TERMUX_CMD_VERSION from Maven Central" >&2
+        exit 1
+    fi
+    if ! termux_result=$(fetch_jar io.github.mbanucu termux-result "$TERMUX_RESULT_VERSION"); then
+        echo "could not get termux-result $TERMUX_RESULT_VERSION from Maven Central" >&2
+        exit 1
+    fi
+    # The tool takes one classpath file and one dex input, so the pair is merged
+    # into the one jar the tool is given instead of relying on colon-separated
+    # classpaths, which d8 does not accept.
+    contract_dir=$here/out/m2/io/github/mbanucu/termux-contract/$TERMUX_CMD_VERSION-$TERMUX_RESULT_VERSION
+    contract=$contract_dir/termux-contract.jar
+    if [ ! -f "$contract" ]; then
+        mkdir -p "$contract_dir"
+        empty=$(mktemp -d "${TMPDIR:-/tmp}/termux-contract.XXXXXX")
+        merge_jars "$contract.tmp" "$empty" "$run_command" "$termux_result"
+        rm -rf "$empty"
+        mv "$contract.tmp" "$contract"
+    fi
+    dependency+=(--classpath "$contract" --include "$contract")
+    classpath+=(--classpath "$contract")
+    includes+=("$contract")
 fi
 
 # --- native ABIs ---------------------------------------------------------------
@@ -234,14 +325,6 @@ build_native() { # abi output
 
 mkdir -p "$here/out"
 if [ -d "$dir/jni" ] && [ ${#abis[@]} -gt 1 ]; then
-    # The tool's dex command takes one input and no includes, so a sample that
-    # needs both an --include jar and several ABIs has to wait for a release of
-    # the tool. Nothing in this repository does today.
-    if [ ${#dependency[@]} -gt 0 ]; then
-        echo "$app uses --include, which the multi-ABI path cannot dex yet;" \
-            "build one ABI with NATIVE_ABIS instead" >&2
-        exit 1
-    fi
     work=$(mktemp -d "${TMPDIR:-/tmp}/$app.XXXXXX")
     trap 'rm -rf "$work"' EXIT
     mkdir -p "$work/gen" "$work/lib"
@@ -263,11 +346,17 @@ if [ -d "$dir/jni" ] && [ ${#abis[@]} -gt 1 ]; then
         --out "$work/base.apk"
     "$apkbuild" compile \
         "${sources[@]}" --sources "$work/gen" \
-        ${classpath[@]+--classpath "${classpath[@]}"} \
+        ${classpath[@]+"${classpath[@]}"} \
         --release 17 --out "$work/classes"
-    "$apkbuild" dex --in "$work/classes" --min-sdk "$min_sdk" \
-        ${classpath[@]+--classpath "${classpath[@]}"} \
-        --out "$work/dex"
+    if [ ${#includes[@]} -gt 0 ]; then
+        merge_jars "$work/dex-input.jar" "$work/classes" "${includes[@]}"
+        "$apkbuild" dex --in "$work/dex-input.jar" --min-sdk "$min_sdk" \
+            --out "$work/dex"
+    else
+        "$apkbuild" dex --in "$work/classes" --min-sdk "$min_sdk" \
+            ${classpath[@]+"${classpath[@]}"} \
+            --out "$work/dex"
+    fi
     "$apkbuild" package --base "$work/base.apk" --dex "$work/dex" \
         --lib "$work/lib" --out "$work/unaligned.apk"
     "$apkbuild" sign --in "$work/unaligned.apk" --out "$here/out/$app.apk"

@@ -104,6 +104,15 @@ adb shell am start -n io.github.mbanucu.samples.nativeterminal/.MainActivity \
     --ez termux true
 ```
 
+The intent is built through the published
+[`termux-run-command`](https://github.com/MBanucu/termux-adb-bridge) library
+(`io.github.mbanucu:termux-run-command` and its `termux-result` dependency,
+pinned in the version catalog). `samples/build.sh` fetches both from Maven
+Central, checks their published `.sha1`, and dexes them into the APK. The AAR
+declares `minSdk 21`, below the sample's 24, so consuming it does not raise the
+sample's floor. The sample keeps what is its own: the wrapper, the loopback and
+control ports, and the background-versus-foreground choice.
+
 The session answers what it is — `/dev/pts/4`, `session-stdin-is-tty`,
 `session-stdout-is-tty`, `size=24 80` — then prints `TERMUX-SESSION-OK` and
 `TICK-1..3` on a timer with nobody typing, and all of it appears as rows the

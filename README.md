@@ -267,6 +267,15 @@ that action still reads `screenText()`, which includes history and the line bein
 typed, and is unaffected by a selection. There is no link handling in either
 path.
 
+The selection is not touch-only. The view's accessibility node publishes custom
+actions for "Select word at cursor" and "Select cursor row", "Move selection
+start" and "Move selection end" in all four directions, "Copy selection" and
+"Clear selection"; each non-blank row node offers "Select this row" as well. The
+host node's content description becomes the selected range's text and extent
+while a range exists, so a service can say what is selected before the reader
+acts on it. These are the same `Selection` methods the finger path uses, not a
+second range type.
+
 On the alternate screen the caret is the view's to draw: a block at the grid's
 cursor, hidden while the program says DEC mode 25 is off, and blinking when it
 asks for a blinking style (`DECSCUSR 1` or DEC mode 12). A full-screen program
@@ -315,12 +324,12 @@ method.
 | `CellAttributes` | the per-cell SGR bits the view draws differently: underline, reverse, dim, italic, strikethrough, hidden. Package-private |
 | `Width` | the display width of a character in cells: 2 for CJK/fullwidth, 1 otherwise. Package-private |
 | `Viewport` | the window over the history and the live grid: scroll offset, clamping, follow-at-bottom. Package-private |
-| `Selection` | an inclusive cell range over the primary buffer or alternate screen, its word/line start, its clamped ends, and the text it copies with hard breaks kept and wrapped rows joined. Package-private |
+| `Selection` | an inclusive cell range over the primary buffer or alternate screen, its word/line start, its clamped ends, the text it copies with hard breaks kept and wrapped rows joined, and the spoken name of the range. Package-private |
 | `KeyEncoder` | the bytes a hardware key sends, normal or application-cursor mode. Package-private |
 | `MouseEncoder` | the bytes a mouse press, release, motion or wheel sends in tracking modes 1000/1002/1003 and encodings 1006/1015. Package-private |
 | `PasteEncoder` | the bytes a paste sends, with the `ESC[200~` / `ESC[201~` bracket when mode 2004 is on. Package-private |
 | `ReplySink` | the caller's write path for the answers a screen owes a querying program |
-| `TerminalAccessibility` | the row and prompt nodes, their events, and the announcement timer. Package-private |
+| `TerminalAccessibility` | the row and prompt nodes, the selection actions, their events, and the announcement timer. Package-private |
 
 A program on the alternate screen receives hardware keys as terminal bytes:
 arrows, Home/End, Page up/down, Insert/Delete, Esc, Tab, Backspace and F1-F12,
@@ -338,7 +347,12 @@ with no sink the screen stays quiet.
 ## The accessibility contract
 
 - one virtual child per non-blank row, id fixed by row position, class
-  `android.widget.TextView`, with text, bounds and accessibility-focus actions;
+  `android.widget.TextView`, with text, bounds, accessibility-focus actions and
+  a "Select this row" action that starts a selection on that row;
+- the host node names a live selection in its content description and publishes
+  `ACTION_COPY` plus the custom "Copy selection", "Clear selection", "Select word
+  at cursor", "Select cursor row" and eight "Move selection start/end …" actions,
+  so long press, handles and copy all work without a coordinate;
 - one editable node (class `android.widget.EditText`, `isEditable`, `ACTION_SET_TEXT`,
   `ACTION_PASTE`, `ACTION_FOCUS`) that also accepts the IME's `InputConnection`;
   `ACTION_PASTE` reads the clipboard and sends it through `paste(text)`, so a
@@ -356,11 +370,11 @@ with no sink the screen stays quiet.
 `bash terminal/test.sh` compiles the grid, its history rows and colour tables,
 and the viewport with `src/test`, then runs them on the JVM. It discovers the
 sources and every `*Test.java` instead of naming them, and needs no device, no
-Gradle, no Android SDK and no test framework — only a `javac`. Eighteen suites
-(519 checks) cover cursor addressing, erases, insert/delete, scroll regions,
-scrollback, selection, SGR colour and attributes, the caret, wide characters,
-combining marks and emoji cells, key encoding, mouse encoding, paste wrapping,
-input modes and query replies.
+Gradle, no Android SDK and no test framework — only a `javac`. Nineteen suites
+(545 checks) cover cursor addressing, erases, insert/delete, scroll regions,
+scrollback, selection and its copy payload, SGR colour and attributes, the
+caret, wide characters, combining marks and emoji cells, key encoding, mouse
+encoding, paste wrapping, input modes and query replies.
 
 `TerminalView` and `TerminalAccessibility` import `android.*` and need
 `android.jar`; the view is covered on a device by the sample suite.

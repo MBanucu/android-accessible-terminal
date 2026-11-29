@@ -5,9 +5,11 @@ import static io.github.mbanucu.terminal.TestSupport.check;
 /**
  * Checks the cell range a reader selects and the text it copies.
  *
- * <p>Rows are viewport rows, so a selection can start in scrollback and end on
- * the live grid. The range is inclusive of both ends, a backwards drag reads
- * the same, and a row the terminal wrapped is joined to its continuation.
+ * <p>Rows are absolute buffer rows, so a selection can start in scrollback and
+ * end on the live grid, and scrolling does not move it off its cells. The range
+ * is inclusive of both ends, a backwards drag reads the same, and a row the
+ * terminal wrapped is joined to its continuation. The same range can be moved
+ * without touching a handle, which is what the accessibility actions use.
  */
 public final class SelectionTest {
 
@@ -27,6 +29,11 @@ public final class SelectionTest {
         clampsWhenHistoryTrims();
         reportsBothEndsForTheHandles();
         aHandleDragReachesHistory();
+        movesTheStartHandle();
+        movesTheEndHandle();
+        movesFollowReadingOrder();
+        handleMovesClampAtTheBuffer();
+        describesTheRange();
 
         TestSupport.report("selection checks");
     }
@@ -253,5 +260,83 @@ public final class SelectionTest {
                 String.valueOf(selection.startRow()));
         check("and ends below the visible viewport", "3",
                 String.valueOf(selection.endRow()));
+    }
+
+    private static void movesTheStartHandle() {
+        Screen screen = new Screen(20, 2);
+        screen.feed("one two three");
+        Selection selection = new Selection(screen, new Viewport(screen));
+        selection.selectWordOrLineAt(0, 5);
+        selection.moveStart(0, 1);
+        check("the start action moves the first cell right", "wo", selection.text());
+        selection.moveStart(0, -2);
+        check("and left across the space before the word", " two", selection.text());
+        selection.moveStart(0, -99);
+        check("the start stops at the first cell", "one two", selection.text());
+        check("the start column is clamped", "0",
+                String.valueOf(selection.startCol()));
+    }
+
+    private static void movesTheEndHandle() {
+        Screen screen = new Screen(20, 2);
+        screen.feed("one two three\r\nfour five");
+        Selection selection = new Selection(screen, new Viewport(screen));
+        selection.selectWordOrLineAt(0, 5);
+        selection.moveEnd(1, 0);
+        check("the end action walks down a row", "two three\nfour fi", selection.text());
+        check("the range now covers both rows", "true",
+                String.valueOf(selection.startRow() != selection.endRow()));
+        selection.moveEnd(0, 99);
+        check("the end stops at the last cell of its row", "two three\nfour five",
+                selection.text());
+    }
+
+    private static void movesFollowReadingOrder() {
+        Screen screen = new Screen(10, 3);
+        screen.feed("one\r\ntwo");
+        Selection selection = new Selection(screen, new Viewport(screen));
+        selection.begin(1, 2);
+        selection.extendTo(0, 0);
+        check("a backwards range starts at the earlier cell", "0,0",
+                selection.startRow() + "," + selection.startCol());
+        selection.moveStart(0, 1);
+        check("moving the start moves the earlier end, not the anchor", "0,1",
+                selection.startRow() + "," + selection.startCol());
+        check("the later end stays put", "1,2",
+                selection.endRow() + "," + selection.endCol());
+    }
+
+    private static void handleMovesClampAtTheBuffer() {
+        Screen screen = new Screen(10, 2);
+        screen.feed("ab\r\ncd");
+        Selection selection = new Selection(screen, new Viewport(screen));
+        selection.begin(0, 0);
+        selection.extendTo(0, 0);
+        selection.moveStart(-4, -4);
+        check("the start cannot move above the buffer", "0,0",
+                selection.startRow() + "," + selection.startCol());
+        selection.moveEnd(99, 0);
+        check("the end cannot move below the buffer", "1",
+                String.valueOf(selection.endRow()));
+        selection.moveEnd(0, 99);
+        check("the end cannot move past the last column", "9",
+                String.valueOf(selection.endCol()));
+    }
+
+    private static void describesTheRange() {
+        Screen screen = new Screen(20, 3);
+        screen.feed("one two three\r\nfour");
+        Selection selection = new Selection(screen, new Viewport(screen));
+        check("an empty selection has no description", "", selection.describe());
+        selection.selectWordOrLineAt(0, 5);
+        check("a one-row description names its columns and text",
+                "Selected 1 row, columns 5-7: two", selection.describe());
+        selection.extendTo(1, 3);
+        check("a multi-row description counts rows and flattens the break",
+                "Selected 2 rows: two three four", selection.describe());
+        selection.begin(0, 18);
+        selection.extendTo(0, 18);
+        check("a blank range says so", "Selected 1 row, columns 19-19: (blank)",
+                selection.describe());
     }
 }

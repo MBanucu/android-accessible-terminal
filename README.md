@@ -179,7 +179,9 @@ the reply codes. `bash a11y-probe/probe-test.sh` is the device-only half: it
 drives every action against the probe's own fixture screen.
 
 `bash samples/build.sh all` builds both demo apps with the SDK's tools and no
-Gradle, and `bash samples/e2e.sh` drives them on a connected device. The first
+Gradle (the steps are the pinned `third_party/termux-apkbuild`; see
+[docs/termux-build.md](docs/termux-build.md)), and `bash samples/e2e.sh` drives
+them on a connected device. The first
 sample build needs the network once: the screen stream is a dependency taken from
 Maven Central (`io.github.mbanucu:screenstream`, pinned by `SCREENSTREAM_VERSION`)
 and cached under `samples/out/m2`, not a directory in this repository.

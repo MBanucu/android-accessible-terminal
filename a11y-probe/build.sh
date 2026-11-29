@@ -8,10 +8,11 @@
 # io.github.mbanucu.samples.a11yprobe package, for one release: an existing
 # harness can keep installing and enabling that app id while it moves over.
 #
-# The steps are the ones Gradle would take: aapt2 link, javac, d8, zip in the
-# dex, zipalign, apksigner. The screen stream is a published dependency, taken
-# from Maven Central and checked against the .sha1 the repository serves, the
-# same way samples/build.sh takes it. SCREENSTREAM_VERSION pins it.
+# The pipeline is the shared, pinned third_party/termux-apkbuild; what stays here
+# is what is the probe's: two manifests built from one source set, and the
+# screenstream dependency. The screen stream is a published AAR, taken from Maven
+# Central and checked against the .sha1 the repository serves, the same way
+# samples/build.sh takes it. SCREENSTREAM_VERSION pins it.
 #
 # The version is in AndroidManifest.xml and is the APK's version: the release
 # workflow uploads the file whose name carries it, and `probe.sh version` asks
@@ -20,6 +21,13 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
+apkbuild=$root/third_party/termux-apkbuild/bin/apkbuild
+[ -x "$apkbuild" ] || {
+    echo "missing $apkbuild; restore the vendored tool from third_party/termux-apkbuild/VERSION" >&2
+    exit 1
+}
+"$apkbuild" version >/dev/null
+
 manifest=$here/AndroidManifest.xml
 out=$root/out
 
@@ -30,22 +38,7 @@ code=$(sed -n 's/.*android:versionCode="\([0-9][0-9]*\)".*/\1/p' "$manifest" | h
 canonical=a11y-probe-$version.apk
 legacy=a11y-probe-$version-legacy.apk
 
-sdk=""
-for candidate in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/android-sdk" /usr/lib/android-sdk; do
-    if [ -n "$candidate" ] && [ -d "$candidate/platforms" ]; then
-        sdk=$candidate
-        break
-    fi
-done
-if [ -z "$sdk" ]; then
-    echo "no Android SDK found (looked at ANDROID_HOME, ANDROID_SDK_ROOT," >&2
-    echo "$HOME/android-sdk and /usr/lib/android-sdk)." >&2
-    exit 1
-fi
-api=35
-android_jar=$sdk/platforms/android-$api/android.jar
-[ -f "$android_jar" ] || { echo "no $android_jar" >&2; exit 1; }
-for tool in aapt2 d8 zipalign apksigner javac keytool python3 curl sha1sum sha256sum; do
+for tool in python3 curl sha1sum sha256sum; do
     command -v "$tool" >/dev/null || { echo "missing $tool" >&2; exit 1; }
 done
 
@@ -115,23 +108,7 @@ if ! stream=$(fetch_aar io.github.mbanucu screenstream "$stream_version"); then
     exit 1
 fi
 
-work=$out/a11y-probe
-rm -rf "$work"
-mkdir -p "$work/classes" "$work/dex" "$work/gen" "$work/gen-legacy" "$work/res" "$out"
-
-# --- resources -----------------------------------------------------------------
-echo "== a11y-probe $version ($code): aapt2 compile =="
-aapt2 compile --dir "$here/res" -o "$work/res/"
-link_args=()
-for flat in "$work"/res/*.flat; do link_args+=("$flat"); done
-
-echo "== a11y-probe: aapt2 link =="
-aapt2 link -o "$work/base.apk" \
-    -I "$android_jar" \
-    --manifest "$manifest" \
-    --java "$work/gen" \
-    --min-sdk-version 24 --target-sdk-version "$api" \
-    "${link_args[@]}"
+mkdir -p "$out"
 
 # The same manifest with the old application id and the old component names.
 # aapt2 resolves a relative name such as .ProbeService when it links, so the
@@ -139,68 +116,30 @@ aapt2 link -o "$work/base.apk" \
 # the alias classes in src/io/github/mbanucu/samples/a11yprobe must be the
 # components, or io.github.mbanucu.samples.a11yprobe/.ProbeService names a class
 # the manifest never declared. This one file is the compatibility artifact.
-echo "== a11y-probe: aapt2 link (legacy package) =="
-legacy_manifest=$work/AndroidManifest-legacy.xml
+legacy_manifest=$out/a11y-probe/AndroidManifest-legacy.xml
+mkdir -p "$(dirname "$legacy_manifest")"
 sed -e 's/package="io\.github\.mbanucu\.a11yprobe"/package="io.github.mbanucu.samples.a11yprobe"/' \
     -e 's/android:name="\./android:name="io.github.mbanucu.samples.a11yprobe./g' \
     -e 's/io\.github\.mbanucu\.a11yprobe\.control/io.github.mbanucu.samples.a11yprobe.control/g' \
     "$manifest" > "$legacy_manifest"
-aapt2 link -o "$work/base-legacy.apk" \
-    -I "$android_jar" \
-    --manifest "$legacy_manifest" \
-    --java "$work/gen-legacy" \
-    --min-sdk-version 24 --target-sdk-version "$api" \
-    "${link_args[@]}"
 
-# --- java ----------------------------------------------------------------------
-echo "== a11y-probe: javac =="
-mapfile -t sources < <(find "$here/src" "$work/gen" -name '*.java')
-javac -nowarn --release 17 -classpath "$android_jar:$stream" \
-    -d "$work/classes" "${sources[@]}"
-
-python3 - "$work/classes" "$work/classes.jar" <<'EOF'
-import os, sys, zipfile
-classes, jar = sys.argv[1], sys.argv[2]
-with zipfile.ZipFile(jar, 'w', zipfile.ZIP_DEFLATED) as z:
-    for base, _, files in os.walk(classes):
-        for name in files:
-            path = os.path.join(base, name)
-            z.write(path, os.path.relpath(path, classes))
-EOF
-
-echo "== a11y-probe: d8 =="
-d8 --lib "$android_jar" --min-api 24 --output "$work/dex" \
-    "$work/classes.jar" "$stream"
-
-# --- package and sign ----------------------------------------------------------
-package_apk() { # base name
-    local base=$1 name=$2
-    echo "== a11y-probe: package $name =="
-    python3 - "$base" "$work/dex" "$work/unaligned.apk" <<'EOF'
-import os, sys, zipfile
-base, dexdir, out = sys.argv[1:4]
-with zipfile.ZipFile(base) as src, zipfile.ZipFile(out, 'w') as dst:
-    for item in src.infolist():
-        dst.writestr(item, src.read(item.filename))
-    for name in sorted(os.listdir(dexdir)):
-        if name.endswith('.dex'):
-            dst.write(os.path.join(dexdir, name), name)
-EOF
-    zipalign -f 4 "$work/unaligned.apk" "$work/aligned.apk"
-    keystore=$HOME/.android/debug.keystore
-    mkdir -p "$(dirname "$keystore")"
-    [ -f "$keystore" ] || keytool -genkeypair -keystore "$keystore" -storepass android \
-        -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
-        -validity 10000 -dname 'CN=Android Debug,O=Android,C=US' >/dev/null
-    apksigner sign --ks "$keystore" --ks-pass pass:android --key-pass pass:android \
-        --ks-key-alias androiddebugkey --out "$out/$name" "$work/aligned.apk"
+build_apk() { # manifest name
+    local manifest=$1 name=$2
+    echo "== a11y-probe: build $name =="
+    "$apkbuild" apk \
+        --manifest "$manifest" \
+        --sources "$here/src" \
+        --res "$here/res" \
+        --classpath "$stream" --include "$stream" \
+        --release 17 --min-sdk 24 --target-sdk 35 \
+        --out "$out/$name"
     (cd "$out" && sha256sum "$name" > "$name.sha256")
     echo "built $out/$name ($(wc -c < "$out/$name") bytes)"
     echo "      $out/$name.sha256"
 }
 
-package_apk "$work/base.apk" "$canonical"
-package_apk "$work/base-legacy.apk" "$legacy"
+build_apk "$manifest" "$canonical"
+build_apk "$legacy_manifest" "$legacy"
 
 # --- adb ----------------------------------------------------------------------
 # A build is usually followed by an install. Look up the wireless-debugging port

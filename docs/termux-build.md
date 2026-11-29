@@ -3,9 +3,38 @@
 This is the on-device counterpart to the Gradle job in
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml): what a fresh checkout
 needs on Termux, how the wrapper and versions are pinned, and which warnings are
-upstream. The Gradle-free builds (`terminal/test.sh`, `samples/build.sh`) still
-work with nothing but a JDK; this page is about `build.gradle.kts`, which adds
-the AAR, `publishToMavenLocal` and the Maven Central bundle.
+upstream. The JVM suites (`terminal/test.sh`, `a11y-probe/test.sh`) still work
+with nothing but a JDK; the Gradle-free APK builds are the pinned tool described
+below. This page is about `build.gradle.kts`, which adds the AAR,
+`publishToMavenLocal` and the Maven Central bundle.
+
+## The Gradle-free APK builds are a pinned tool
+
+`samples/build.sh` and `a11y-probe/build.sh` no longer carry the
+aapt2/javac/d8/package/sign steps. Those are
+[termux-apkbuild](https://github.com/MBanucu/termux-apkbuild), vendored verbatim
+under `third_party/termux-apkbuild` and pinned at the version in its `VERSION`
+file. What stays in each script is what is this repository's: the sample
+directory conventions, the screenstream AAR with its published checksum, and the
+probe's canonical and legacy manifests.
+
+```bash
+third_party/termux-apkbuild/bin/apkbuild version
+( cd third_party/termux-apkbuild && sha256sum -c SHA256SUMS )
+bash samples/build.sh native-terminal
+```
+
+To update the tool, check out the tag, then vendor over this copy:
+
+```bash
+git -C ../termux-apkbuild checkout v1.2.1
+../termux-apkbuild/bin/apkbuild-vendor third_party/termux-apkbuild
+bash samples/build.sh native-terminal   # the APK must be unchanged in shape
+```
+
+`test/test_apkbuild.py` fails if the vendored files stop matching `VERSION` and
+`SHA256SUMS`, if a build step grows back into either script, or if CI builds
+before it checks the pin.
 
 ## What was verified here
 

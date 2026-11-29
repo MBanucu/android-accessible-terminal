@@ -3,12 +3,20 @@ name: release
 # Publishes a tag to Maven Central through the Central Portal and attaches the
 # accessibility probe APK to the GitHub release. The Maven secrets are a Central
 # Portal user token and a PGP key; see RELEASING.md for how to create them.
-# Publishing a GitHub release starts this; workflow_dispatch exists so a failed
-# run can be retried for the same version. On a manual run the version and the
-# ref must agree: the checkout uses the ref, so a dispatch from another tag
-# would publish that tree under the requested number, and Central never replaces
-# a version. The job derives the version from the ref and rejects a mismatch
-# before it uploads anything.
+#
+# The tag is the only source of the version. Publishing a GitHub release starts
+# this; workflow_dispatch exists so a failed run can be retried for the same
+# version, and must be started from that tag too. A dispatched `version` is
+# checked against the ref and never trusted: it may agree, or the run stops. A
+# branch ref is refused outright. Central publishing is AUTOMATIC and never
+# replaces a version, so a run that checked out one tag and published it under
+# another number would be permanent before anyone saw it.
+#
+# The `guard` job runs tools/release-version.sh before any job checks out the
+# release tree, and every job that builds or uploads needs it. The script decides
+# the version, prints it on success and is covered by
+# test/test_release_version.py; do not move that decision back into the steps
+# below or make the input authoritative again.
 on:
   release:
     types: [published]
@@ -23,47 +31,59 @@ permissions:
   contents: read
 
 jobs:
-  maven-central:
-    name: publish to Maven Central
+  # Decides the version before the release tree exists in the workspace. Only
+  # tools/ is checked out here, so a bad dispatch costs one small checkout and
+  # nothing that builds or uploads ever starts. Every job that could publish
+  # needs this one.
+  guard:
+    name: the ref is the version
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # The artifact is built from the tag being released, not from main.
-          # A manual run must be started from the tag too: --ref <tag>.
-          ref: ${{ github.event.release.tag_name || github.ref }}
+          # github.workflow_sha, not github.sha: a `release` event runs the
+          # workflow from the default branch, while github.sha is the tagged
+          # commit, which may predate tools/release-version.sh. On a dispatch the
+          # two are the same commit.
+          ref: ${{ github.workflow_sha }}
+          # The guard needs the script, not the release tree. Cone mode off and
+          # only tools/ means no source, build file or Gradle wrapper is here.
+          sparse-checkout: tools
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
 
-      # Downstream steps build the ref that was checked out, and Central never
-      # replaces a version that did publish, so the ref has to decide the
-      # version. Trusting inputs.version instead let
-      # `--ref 0.2.0 -f version=0.3.0` publish 0.2.0's code under 0.3.0.
+      # The script is the single place that decides this; see
+      # tools/release-version.sh and test/test_release_version.py. It refuses a
+      # branch ref, a tag that is not a version, and a `version` input that
+      # disagrees with the tag, and prints nothing in those cases.
       - name: The ref is the version
+        id: version
         env:
+          # Empty on a release event, required by the dispatch form otherwise.
           INPUT_VERSION: ${{ inputs.version }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
-          if [ -n "$RELEASE_TAG" ]; then
-            version="${RELEASE_TAG#v}"
-          else
-            if [ "$GITHUB_REF_TYPE" != "tag" ]; then
-              echo "::error::a manual run must be started from the tag: --ref <version>"
-              exit 1
-            fi
-            version="${GITHUB_REF_NAME#v}"
-            if [ -n "$INPUT_VERSION" ] && [ "${INPUT_VERSION#v}" != "$version" ]; then
-              echo "::error::version $INPUT_VERSION does not match the checked out ref $GITHUB_REF_NAME"
-              echo "Re-run it from the tag that version names: --ref $version -f version=$version"
-              exit 1
-            fi
-          fi
-          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::'$version' is not a version this project publishes"
-            exit 1
-          fi
-          echo "publishing $version from ${GITHUB_SHA:0:12}"
-          echo "VERSION=$version" >>"$GITHUB_ENV"
-          echo "publishing $version" | tee -a "$GITHUB_STEP_SUMMARY"
+          version=$(tools/release-version.sh "$GITHUB_REF" "$INPUT_VERSION")
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "publishing $version from ${GITHUB_SHA:0:12}" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+  maven-central:
+    name: publish to Maven Central
+    needs: guard
+    runs-on: ubuntu-24.04
+    # The guard decided this from the ref; no later step reads inputs.version.
+    env:
+      VERSION: ${{ needs.guard.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The ref the guard just accepted, so the tree and the version cannot
+          # come from different places. It is the release tag for a `release`
+          # event and the dispatched tag for a retry.
+          ref: ${{ github.ref }}
 
       - uses: actions/setup-java@v4
         with:
@@ -89,14 +109,15 @@ jobs:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
-          # SIGNING_PASSWORD is optional: a key without a passphrase has no value
-          # to store, and a GitHub secret cannot be empty. build.gradle.kts
-          # defaults it to the empty string, which is what an unprotected key
-          # signs with. Requiring it made such a key impossible to release with.
+          # SIGNING_PASSWORD is optional, the way screenstream's release is: a
+          # key without a passphrase has no value to store, and a GitHub secret
+          # cannot hold an empty string, so the secret is simply unset.
+          # build.gradle.kts defaults it to "" for useInMemoryPgpKeys, which is
+          # what an unprotected key signs with; a protected key sets the secret.
           missing=()
-          [ -n "${MAVEN_CENTRAL_USERNAME:-}" ] || missing+=("MAVEN_CENTRAL_USERNAME")
-          [ -n "${MAVEN_CENTRAL_PASSWORD:-}" ] || missing+=("MAVEN_CENTRAL_PASSWORD")
-          [ -n "${SIGNING_KEY:-}" ] || missing+=("SIGNING_KEY")
+          for name in MAVEN_CENTRAL_USERNAME MAVEN_CENTRAL_PASSWORD SIGNING_KEY; do
+            [ -n "${!name:-}" ] || missing+=("$name")
+          done
           if [ ${#missing[@]} -gt 0 ]; then
             echo "::error::missing repository secrets: ${missing[*]} - see RELEASING.md"
             exit 1
@@ -110,11 +131,14 @@ jobs:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
           set -euo pipefail
-          # VERSION comes from the checked out ref, validated above.
+          # VERSION is the guard's output, derived from the ref before checkout.
           ./gradlew --no-daemon publishAggregationToCentralPortal -PVERSION_NAME="$VERSION"
 
   a11y-probe:
     name: publish the accessibility probe
+    # A dispatch with a bad ref or a disagreeing version must not build or
+    # upload the probe either, so this job waits for the same guard.
+    needs: guard
     runs-on: ubuntu-24.04
     # Uploading release assets and editing the release notes need a write token.
     permissions:
@@ -122,7 +146,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name || github.ref }}
+          # Same guarded ref as the publishing job.
+          ref: ${{ github.ref }}
 
       - uses: actions/setup-java@v4
         with:

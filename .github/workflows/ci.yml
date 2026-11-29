@@ -152,7 +152,11 @@ jobs:
           set -euo pipefail
           ( cd third_party/termux-apkbuild && sha256sum -c SHA256SUMS )
           third_party/termux-apkbuild/bin/apkbuild version
-          python3 -m unittest discover -s test -p 'test_apkbuild.py' -v
+
+      # The release guard decides the version before the release tree is
+      # checked out; these are its offline tests, including the workflow order.
+      - name: The release version is the ref
+        run: python3 -m unittest discover -s test -p 'test_*.py' -v
 
       # No device and no Gradle: the same build the release workflow attaches to
       # a tag, including the legacy package and both checksums.

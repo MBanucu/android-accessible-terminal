@@ -884,7 +884,8 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * A real Termux session, driven through RUN_COMMAND and a loopback socket.
+     * A real Termux session, driven through Termux's external-command service
+     * and a loopback socket.
      *
      * <p>Termux owns the pty - this app cannot have it - so the terminal here is
      * fed by the same bytes the WebView page receives today, and this view is
@@ -921,8 +922,8 @@ public final class MainActivity extends Activity {
                 TermuxSession.start(this, port, control, command, label);
             }
         } catch (RuntimeException refused) {
-            // Termux's RunCommandService is guarded by its own permission, so a
-            // missing grant throws here rather than in Termux.
+            // Termux's run-command service is guarded by its own permission, so
+            // a missing grant throws here rather than in Termux.
             writeEvidence("termux:start-failed:" + refused);
             status.setText("Termux refused: " + refused.getMessage());
         }

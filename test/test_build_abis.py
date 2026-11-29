@@ -11,8 +11,8 @@ emulator job relies on:
   * two ABIs compile each target and compose the tool's
     link/compile/dex/package/sign with both `lib/<abi>/` directories present;
   * an unknown or empty ABI list fails before anything is built;
-  * the multi-ABI path refuses an `--include` dependency rather than growing a
-    d8 step of its own.
+  * the multi-ABI path merges an `--include` dependency into the one jar the
+    tool's `dex` takes, rather than growing a d8 step of its own.
 
     python3 -m unittest discover -s test -p 'test_*.py'
 
@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -196,24 +197,35 @@ class MultiAbiTests(unittest.TestCase):
         self.assertEqual(1, done.returncode)
         self.assertIn("NATIVE_ABIS names no ABI", done.stderr)
 
-    def test_a_multi_abi_sample_with_an_include_is_refused(self):
+    def test_a_multi_abi_sample_merges_an_include_into_the_dex_input(self):
         with tempfile.TemporaryDirectory() as directory:
             root = make_tree(
                 directory,
                 source="class A { io.github.mbanucu.screenstream.Client c; }")
-            # fetch_aar returns an existing classes.jar without the network, so
-            # the refusal is the one under test, not a download.
+            # fetch_aar returns an existing classes.jar without the network, so a
+            # download is not what the test depends on.
             jar = (root / "samples" / "out" / "m2" / "io" / "github" /
                    "mbanucu" / "screenstream" / "0.2.0" /
                    "screenstream-0.2.0-classes.jar")
             jar.parent.mkdir(parents=True)
-            jar.write_bytes(b"jar")
+            with zipfile.ZipFile(jar, "w") as archive:
+                archive.writestr("io/github/mbanucu/screenstream/Client.class",
+                                 b"class")
             done, calls = run_build(root, NATIVE_ABIS="arm64-v8a x86_64")
-        self.assertEqual(1, done.returncode)
-        self.assertIn("uses --include", done.stderr)
-        self.assertIn("build one ABI", done.stderr)
-        self.assertNotIn("tool link ", calls)
-        self.assertNotIn("cc ", calls)
+            apk = root / "samples" / "out" / "native-terminal.apk"
+            self.assertTrue(apk.is_file(), "the composed build wrote no APK")
+        self.assertEqual(0, done.returncode, done.stderr)
+        # The tool still does the dexing. Its one input is the merged jar, and
+        # nothing on its command line is an option it does not have.
+        dex = [line for line in calls.splitlines() if line.startswith("tool dex ")]
+        self.assertEqual(1, len(dex), calls)
+        self.assertIn("dex-input.jar", dex[0])
+        self.assertNotIn("--include", dex[0])
+        # javac resolves the dependency's names from the same jar's classpath.
+        compile_line = [line for line in calls.splitlines()
+                        if line.startswith("tool compile ")][0]
+        self.assertIn("--classpath", compile_line)
+        self.assertIn("screenstream-0.2.0-classes.jar", compile_line)
 
 
 if __name__ == "__main__":

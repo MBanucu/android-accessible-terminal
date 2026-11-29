@@ -883,9 +883,17 @@ public class ProbeService extends AccessibilityService {
                 + "; closest: " + selector.candidates(nodes.snapshots));
     }
 
-    /** The fields an action answer names, so it also says which node it touched. */
+    /**
+     * One action's target, with the package it belongs to.
+     *
+     * <p>The package is part of every action line because that is the question
+     * an e2e suite asks of it: the action was performed on this app's node, not
+     * on another window that happened to be in front. {@code actions.txt} is
+     * append-only and read after the fact, so the line has to carry it.
+     */
     private static String nodeLabel(AccessibilityNodeInfo node) {
-        return node.getClassName()
+        return "package=" + node.getPackageName()
+                + " " + node.getClassName()
                 + " id=" + (node.getViewIdResourceName() == null
                         ? "-" : node.getViewIdResourceName())
                 + " desc=" + quote(node.getContentDescription())
@@ -1349,7 +1357,8 @@ public class ProbeService extends AccessibilityService {
         }
         String answer = "SWIPE from=" + start[0] + "," + start[1]
                 + " to=" + end[0] + "," + end[1]
-                + " duration=" + duration + " -> " + result;
+                + " duration=" + duration + " " + focusOwner(instance)
+                + " -> " + result;
         write("actions.txt", answer + "\n");
         if (!dispatched) {
             return ProbeReply.error(answer
@@ -1357,6 +1366,23 @@ public class ProbeService extends AccessibilityService {
         }
         return "completed".equals(result) ? ProbeReply.ok(answer)
                 : ProbeReply.error(answer);
+    }
+
+    /**
+     * The window a touch will land in, as the answer line records it.
+     *
+     * <p>A gesture goes to the focused window, not to the node a dump found: a
+     * pass that selected nothing and a pass whose finger went to another window
+     * look identical in the app's evidence, and only this line says which one
+     * happened.
+     */
+    private static String focusOwner(AccessibilityService service) {
+        AccessibilityNodeInfo active = service.getRootInActiveWindow();
+        String pkg = active == null ? "none" : String.valueOf(active.getPackageName());
+        if (active != null) {
+            active.recycle();
+        }
+        return "active=" + pkg;
     }
 
     private static int[] point(String raw, String which) {

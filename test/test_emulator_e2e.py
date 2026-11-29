@@ -10,6 +10,10 @@ needs the AVD; these tests keep the fail-closed parts honest:
   * a non-x86_64 runtime, a wrong display profile and no KVM are refused before
     anything is installed;
   * a missing Termux fails the run instead of skipping it;
+  * a Termux without `python3` gets it installed before the suite, because the
+    TUI checks run their programs there and a skip is not a pass;
+  * the app's evidence file is required after a `pm clear` launch, and its
+    absence fails before the suite and leaves the directory diagnostics;
   * exit 77 from the suite is a failure;
   * the current-focus/`dumpsys`, `wm size` and `wm density` parsers are pure
     functions over what the device prints.
@@ -41,10 +45,22 @@ case "$*" in
     *"getprop ro.product.model"*) echo Fake_API_35; exit 0 ;;
     *"shell wm size"*) echo "Physical size: ${FAKE_ADB_SIZE:-1440x3200}"; exit 0 ;;
     *"shell wm density"*) echo "Physical density: ${FAKE_ADB_DENSITY:-560}"; exit 0 ;;
-    *"shell dumpsys window"*) echo "  mCurrentFocus=Window{1a2b u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}"; exit 0 ;;
+    *activity:created*) exit "${FAKE_EVIDENCE_EXIT:-1}" ;;
+    *"shell dumpsys window"*)
+        if [ -n "${FAKE_ADB_FOCUS+x}" ]; then
+            printf '%s\n' "$FAKE_ADB_FOCUS"
+        else
+            echo "  mCurrentFocus=Window{1a2b u0 com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher}"
+        fi
+        exit 0 ;;
     *"shell pm list packages"*)
         if [ "${FAKE_TERMUX:-1}" = 1 ]; then
             echo "package:com.termux"
+        fi
+        exit 0 ;;
+    *"shell pm list features"*)
+        if [ "${FAKE_TOUCHSCREEN:-1}" = 1 ]; then
+            echo "feature:android.hardware.touchscreen"
         fi
         exit 0 ;;
     *"shell pm path"*) echo "package:/data/app/~~x/base.apk"; exit 0 ;;
@@ -228,6 +244,18 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("preflight ok: emulator-5554", done.stdout)
         self.assertIn("1440x3200 at 560 dpi", done.stdout)
 
+    def test_a_launcher_that_has_not_focused_yet_does_not_fail_the_preflight(self):
+        # A headless AVD can spend a minute without focus; the app launch is
+        # where focus becomes a gate, not the boot.
+        with tempfile.TemporaryDirectory() as directory:
+            env = fake_env(directory, FAKE_ADB_FOCUS="  mCurrentFocus=null",
+                           FOCUS_TRIES="1")
+            done = run_wrapper(["--preflight"], env)
+            device = (Path(env["EMULATOR_OUT"]) / "device.txt").read_text(encoding="utf-8")
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn("preflight ok", done.stdout)
+        self.assertIn("focus=none", device)
+
     def test_a_non_x86_64_emulator_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             env = fake_env(directory, FAKE_ADB_ABI="arm64-v8a")
@@ -266,6 +294,276 @@ class PreflightTests(unittest.TestCase):
         self.assertNotEqual(0, done.returncode)
         self.assertIn("not 560 dpi", done.stderr)
 
+    def test_preflight_silences_system_error_dialogs(self):
+        # A launcher ANR dialog took the focus the app gate waits for, while the
+        # app was up and drawing behind it. There is nobody to press "Wait".
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("settings put global hide_error_dialogs 1", text)
+        self.assertIn("android.intent.action.CLOSE_SYSTEM_DIALOGS", text)
+
+    def test_preflight_records_whether_the_avd_can_receive_a_touch(self):
+        # An image without a touchscreen drops accessibility gestures while the
+        # service still reports completion. The suite's only touch check would
+        # fail as if the app were broken, so the run has to say which it was.
+        with tempfile.TemporaryDirectory() as directory:
+            env = fake_env(directory)
+            done = run_wrapper(["--preflight"], env)
+            declared = (Path(env["EMULATOR_OUT"]) / "input.txt").read_text(encoding="utf-8")
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn("touchscreen=declared", declared)
+
+        with tempfile.TemporaryDirectory() as directory:
+            env = fake_env(directory, FAKE_TOUCHSCREEN="0")
+            done = run_wrapper(["--preflight"], env)
+            missing = (Path(env["EMULATOR_OUT"]) / "input.txt").read_text(encoding="utf-8")
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn("touchscreen=missing", missing)
+
+
+class EvidenceTests(unittest.TestCase):
+    """The pre-suite proof that the app can write the file the suite reads."""
+
+    def run_helper(self, env, source, timeout=30):
+        return subprocess.run(
+            ["bash", "-c", f"source '{SCRIPT}'; SERIAL=emulator-5554; {source}"],
+            cwd=ROOT, env=env, capture_output=True, text=True, timeout=timeout)
+
+    def test_missing_evidence_fails_and_leaves_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = fake_env(directory, FAKE_EVIDENCE_EXIT="1")
+            out = Path(env["EMULATOR_OUT"])
+            out.mkdir(parents=True)
+            done = self.run_helper(env, "require_evidence 1")
+            self.assertNotEqual(0, done.returncode)
+            self.assertIn("not writable", done.stdout + done.stderr)
+            self.assertIn("the app's external files directory", done.stdout + done.stderr)
+            report = (out / "evidence-dir.txt").read_text(encoding="utf-8")
+            self.assertIn("/sdcard/Android/data/io.github.mbanucu.samples.nativeterminal/files/evidence.txt",
+                          report)
+            self.assertIn("== mounts", report)
+
+    def test_present_evidence_passes_and_names_the_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = fake_env(directory, FAKE_EVIDENCE_EXIT="0")
+            Path(env["EMULATOR_OUT"]).mkdir(parents=True)
+            done = self.run_helper(env, "require_evidence 1")
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn("the app wrote", done.stdout)
+        self.assertIn("/sdcard/Android/data/io.github.mbanucu.samples.nativeterminal/files/evidence.txt",
+                      done.stdout)
+
+    def test_diagnostics_are_written_even_without_a_device_answer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = fake_env(directory)
+            Path(env["EMULATOR_OUT"]).mkdir(parents=True)
+            done = self.run_helper(env, "collect_evidence_diagnostics")
+            report = (Path(env["EMULATOR_OUT"]) / "evidence-dir.txt").read_text(encoding="utf-8")
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn("== window and keyguard", report)
+        self.assertIn("== package", report)
+
+
+class SampleSourceTests(unittest.TestCase):
+    """A guard for the sample change the emulator run needed.
+
+    The app has no JVM test target, so this pins the two properties that made
+    the failure invisible: a write error that was caught and dropped, and a
+    path resolved once into a directory `pm clear` had deleted.
+    """
+
+    SOURCE = (ROOT / "samples" / "native-terminal" / "src" / "io" / "github" /
+              "mbanucu" / "samples" / "nativeterminal" / "MainActivity.java")
+
+    def test_a_write_failure_is_logged_instead_of_swallowed(self):
+        text = self.SOURCE.read_text(encoding="utf-8")
+        self.assertNotIn("new FileOutputStream(evidence, true)", text)
+        self.assertIn('Log.e(TAG, "evidence write failed: " + file, failed)', text)
+
+    def test_the_evidence_directory_is_recreated_per_write(self):
+        text = self.SOURCE.read_text(encoding="utf-8")
+        self.assertIn("directory.mkdirs()", text)
+        self.assertIn("getFilesDir()", text)
+        self.assertIn("private File evidenceFile()", text)
+
+    def test_no_ime_does_not_ask_for_focus_that_raises_the_keyboard(self):
+        # requestFocus() is what shows the IME; hiding it afterwards races the
+        # animation on a slow device, and the selection check's touch landed on
+        # the keyboard instead of the row it measured.
+        text = self.SOURCE.read_text(encoding="utf-8")
+        block = text[text.index("boolean noIme"):text.index("probeForeignPrograms()", text.index("boolean noIme"))]
+        branch = block[:block.index("} else {")]
+        self.assertNotIn("terminal.requestFocus()", branch)
+        self.assertIn("terminal.requestFocus()", block)
+        self.assertIn("SOFT_INPUT_STATE_ALWAYS_HIDDEN", branch)
+
+    def test_a_touch_is_evidence_and_a_failed_copy_names_its_focus(self):
+        # A long press and a tap leave the same nodes. A run that selected
+        # nothing needs to know whether the finger was injected, arrived at the
+        # window, or reached the view, and a copy that put nothing on the
+        # clipboard needs to know whether the window was focused.
+        text = self.SOURCE.read_text(encoding="utf-8")
+        self.assertIn('"touch:" + where + ":"', text)
+        self.assertIn("public boolean dispatchTouchEvent(MotionEvent event)", text)
+        self.assertIn("public void onWindowFocusChanged(boolean focused)", text)
+        self.assertIn('writeEvidence("window:focus " + focused)', text)
+        self.assertIn("hasWindowFocus()", text)
+        self.assertIn('writeEvidence("selection:focus window="', text)
+
+    def test_the_selection_demo_outgrows_a_tall_grid(self):
+        # The fling check needs scrollback. Forty history rows fit on the
+        # eighty-row grid of the API 35 emulator, so there was nothing to
+        # scroll there even though a phone's twenty-four rows scrolled.
+        text = self.SOURCE.read_text(encoding="utf-8")
+        demo = text[text.index("private void startSelectionDemo"):]
+        demo = demo[:demo.index("private static String base64")]
+        self.assertIn("Math.max(60, gridRows + 20)", demo)
+        self.assertIn("selection:drawn rows=", demo)
+
+
+class TerminalSourceTests(unittest.TestCase):
+    """The view-side rules the emulator run pins down."""
+
+    SOURCE = (ROOT / "terminal" / "src" / "main" / "java" / "io" / "github" /
+              "mbanucu" / "terminal" / "TerminalView.java")
+
+    def test_shrinking_for_the_floor_gives_exactly_the_floor(self):
+        # Re-measuring the shrunken glyph and flooring width / advance made the
+        # API 35 emulator an 81-column grid: the graphemes program writes at
+        # column 80 and expects it to be the last one.
+        text = self.SOURCE.read_text(encoding="utf-8")
+        block = text[text.index("protected void onSizeChanged"):]
+        block = block[:block.index("int rows =")]
+        self.assertIn("cellWidth = Math.max(1f, width / (float) MIN_COLUMNS);", block)
+        self.assertIn("cols = MIN_COLUMNS;", block)
+
+    def test_a_press_held_past_the_timeout_selects_even_if_the_timer_starved(self):
+        # DOWN posts the timer on this thread; a frame longer than the timeout
+        # leaves DOWN and UP queued together and UP removes the callback first.
+        text = self.SOURCE.read_text(encoding="utf-8")
+        up = text[text.index("private boolean onScrollTouch"):]
+        up = up[:up.index("case MotionEvent.ACTION_CANCEL:")]
+        self.assertIn("event.getEventTime() - event.getDownTime()", up)
+        self.assertIn("selection.selectWordOrLineAt", up)
+
+
+class ProbeSourceTests(unittest.TestCase):
+    """The action log is evidence a suite reads after the fact."""
+
+    SOURCE = (ROOT / "a11y-probe" / "src" / "io" / "github" / "mbanucu" /
+              "a11yprobe" / "ProbeService.java")
+
+    def test_an_action_names_the_package_of_the_node_it_acted_on(self):
+        # samples/e2e.sh's session check greps actions.txt for
+        # "package=<app>", which could never match a label without it.
+        text = self.SOURCE.read_text(encoding="utf-8")
+        label = text[text.index("private static String nodeLabel"):]
+        label = label[:label.index("}")]
+        self.assertIn('"package=" + node.getPackageName()', label)
+
+    def test_a_gesture_records_the_window_it_was_sent_to(self):
+        # A gesture goes to the focused window, which is not necessarily the one
+        # the dump found; a selection that touched nothing has to say which.
+        text = self.SOURCE.read_text(encoding="utf-8")
+        swipe = text[text.index("static ProbeReply swipe"):]
+        swipe = swipe[:swipe.index("private static int[] point")]
+        self.assertIn("focusOwner(instance)", swipe)
+        self.assertIn("getRootInActiveWindow()", text)
+
+
+class TermuxPythonTests(unittest.TestCase):
+    """The TUI checks run python3 in Termux; the bootstrap does not ship it."""
+
+    FAKE = """#!/bin/sh
+case "$*" in
+    *"command -v python3"*) exit ${FAKE_PYTHON_PRESENT:-1} ;;
+    *"apt install -y python"*) echo "Setting up python (3.12.0) ..."; exit 0 ;;
+    *"import curses"*) exit 0 ;;
+    *"python3 -V"*) echo "Python 3.12.0"; exit 0 ;;
+    *) echo "unexpected adb call: $*" >&2; exit 1 ;;
+esac
+"""
+
+    def run_ensure(self, directory: str, **settings: str) -> subprocess.CompletedProcess:
+        bin_dir = Path(directory) / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        write_executable(bin_dir / "adb", self.FAKE)
+        out = Path(directory) / "out"
+        out.mkdir(parents=True, exist_ok=True)
+        env = os.environ.copy()
+        env.update(settings)
+        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+        return subprocess.run(
+            ["bash", "-c",
+             f"source '{SCRIPT}'; OUT='{out}'; SERIAL=emulator-5554; ensure_termux_python"],
+            env=env, capture_output=True, text=True, timeout=30)
+
+    def test_a_fresh_bootstrap_gets_python_before_the_suite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            done = self.run_ensure(directory)
+            log = (Path(directory) / "out" / "termux-python.txt").read_text(encoding="utf-8")
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn("installing python3 into Termux", done.stdout)
+        self.assertIn("Setting up python", log)
+        self.assertIn("Python 3.12.0 with curses", done.stdout)
+
+    def test_a_termux_that_already_has_python_is_not_installed_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            done = self.run_ensure(directory, FAKE_PYTHON_PRESENT="0")
+            log = Path(directory) / "out" / "termux-python.txt"
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn("Termux already has python3", done.stdout)
+        self.assertFalse(log.exists())
+
+    def test_a_failed_install_names_its_log_instead_of_running_the_suite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bin_dir = Path(directory) / "bin"
+            bin_dir.mkdir(parents=True, exist_ok=True)
+            write_executable(bin_dir / "adb",
+                             "#!/bin/sh\n"
+                             "case \"$*\" in\n"
+                             "  *'command -v python3'*) exit 1 ;;\n"
+                             "  *) echo 'E: could not resolve the mirror' >&2; exit 100 ;;\n"
+                             "esac\n")
+            out = Path(directory) / "out"
+            out.mkdir(parents=True, exist_ok=True)
+            env = os.environ.copy()
+            env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+            done = subprocess.run(
+                ["bash", "-c",
+                 f"source '{SCRIPT}'; OUT='{out}'; SERIAL=emulator-5554; ensure_termux_python"],
+                env=env, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(0, done.returncode)
+        self.assertIn("could not install python3", done.stderr)
+        self.assertIn("E: could not resolve the mirror", done.stderr)
+
+
+class SuiteSourceTests(unittest.TestCase):
+    """The suite and wrapper keep a failed check's own account."""
+
+    def test_a_failed_check_keeps_its_evidence_past_the_next_pm_clear(self):
+        # Every launch clears the app's external files directory, so the only
+        # surviving evidence of a failure was the last launch's. The selection
+        # check failed five times on evidence nobody could read afterwards.
+        text = (ROOT / "samples" / "e2e.sh").read_text(encoding="utf-8")
+        self.assertIn("KEPT_EVIDENCE=/sdcard/e2e-evidence.txt", text)
+        self.assertIn("cat '$FILES/evidence.txt' >> '$KEPT_EVIDENCE'", text)
+
+    def test_the_wrapper_pulls_the_kept_evidence(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("/sdcard/e2e-evidence.txt", text)
+        self.assertIn("failed-evidence.txt", text)
+
+    def test_an_evidence_line_is_parsed_with_its_block_prefix(self):
+        # writeEvidence prefixes every line with "### ", but the selection
+        # checks grepped '^selection:state' - which matches nothing. The app had
+        # selected "first" and copied it, and every answer parsed as ''; five
+        # checks failed while the app was right.
+        text = (ROOT / "samples" / "e2e.sh").read_text(encoding="utf-8")
+        self.assertNotIn("grep -a '^selection:", text)
+        self.assertIn("grep -a '^### selection:state'", text)
+        self.assertIn("grep -a '^### selection:copy '", text)
+        self.assertIn("grep -a '^### selection:copy-all '", text)
+
 
 class SuiteTests(unittest.TestCase):
     def suite(self, directory: str, body: str) -> str:
@@ -295,14 +593,18 @@ class SuiteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             suite = self.suite(
                 directory,
-                'echo "suite $* stream=$STREAM video=$VIDEO adb=$ADB"; exit 0')
+                'echo "suite $* stream=$STREAM video=$VIDEO adb=$ADB"'
+                ' serial=$ANDROID_SERIAL; exit 0')
             env = fake_env(directory, E2E_SUITE=suite)
             done = run_wrapper(["--no-build", "--no-provision"], env)
         self.assertEqual(0, done.returncode, done.stderr)
         self.assertIn("suite --no-record", done.stdout)
         self.assertIn("stream=0", done.stdout)
         self.assertIn("video=0", done.stdout)
-        self.assertIn("adb=adb -s emulator-5554", done.stdout)
+        # A single-word ADB: samples/e2e.sh runs `timeout "$ADB" shell ...`, and
+        # "adb -s emulator-5554" is not a program `timeout` can execute.
+        self.assertIn("adb=adb ", done.stdout)
+        self.assertIn("serial=emulator-5554", done.stdout)
         self.assertIn("ok: samples/e2e.sh passed", done.stdout)
 
     def test_only_is_passed_through_to_the_suite(self):

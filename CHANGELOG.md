@@ -8,6 +8,69 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- The native terminal sample recreates its evidence directory before every
+  write and keeps the line if the write fails. `pm clear` deletes the app's
+  external files directory, and a path resolved once in `onCreate` could point
+  into a directory that no longer existed; `FileOutputStream` then threw ENOENT,
+  which was caught and dropped. Every suite check reads that file, so the
+  emulator run failed all 25 checks with "the app did not start" while the app
+  was running and its pty worked. The write failure is now logged with the path,
+  a write is retried instead of dropped, internal storage is the last resort,
+  and `ci/emulator-e2e.sh` launches the app once with `pm clear` and requires
+  `activity:created` in the file before it runs the suite, with the directory,
+  mount, keyguard and package state written to `out/emulator/evidence-dir.txt`
+  when it is missing.
+- The emulator wrapper installs `python3` into Termux before the suite. A
+  fresh Termux bootstrap has bash and apt, not python, while every `tui-*` and
+  `tty-*` check runs its program with `python3`; the first run with the evidence
+  file in place failed those 20 checks with "the program never drew". The
+  install is checked with `import curses` and fails the run with its own log
+  instead of letting the suite report the programs as broken.
+- The sample's `noIme` mode no longer focuses the terminal and hides the IME
+  with `SOFT_INPUT_STATE_ALWAYS_HIDDEN`. On the slow emulator the IME's show
+  animation outlived both delayed hides, so the measured page was under the
+  keyboard; with the window never asking for it the IME stays down (the run's
+  ImeTracker shows no `onRequestShow` for the sample).
+- The accessibility probe's action log names the package of the node an action
+  was performed on. The suite's session check asserts `package=<app>` in
+  `actions.txt`, which the label never contained.
+- The terminal's grid is exactly 80 columns when the font has to shrink to fit
+  them, and each cell gets an equal share of the width. Re-measuring the
+  shrunken glyph and flooring `width / advance` produced 81 columns on the API
+  35 emulator, whose hinted advance is a percent narrower than the linear
+  estimate; the 81st cell was empty and the pty was told it had a column no row
+  used. The graphemes check writes at column 80 and is the first one this broke.
+- A press held for the long-press timeout selects its word on release even when
+  the timer never ran. The timer is posted on the UI thread, so a frame longer
+  than the timeout leaves DOWN and UP queued together and UP removes the
+  callback first; the forty-three-row first draw on the emulator is long enough,
+  and the check saw a tap that cleared the selection. A tap is still shorter
+  than the timeout and still asks for the keyboard.
+- A failed selection check leaves the facts the nodes cannot show: the sample
+  records every touch that reaches the window, that reaches the view, and every
+  window focus change in the evidence and in logcat, names the window focus on
+  each selection action and whether a range exists, and the probe's gesture log
+  says which window was active when the finger was injected. The suite keeps a
+  failed check's evidence on the device before the next launch's `pm clear`
+  deletes it, and the wrapper pulls it into `out/emulator/failed-evidence.txt`
+  with the check's own window dump.
+- The emulator wrapper hides system error dialogs and dismisses any already
+  up. A launcher ANR dialog during the hosted run took the focus the app gate
+  waits for while the app was up and drawing behind it, and there is nobody to
+  press "Wait"; a real app ANR still fails a check and stays in logcat.
+- The emulator wrapper records whether the AVD can receive a touch at all:
+  `out/emulator/input.txt` says whether the image declares
+  `android.hardware.touchscreen` and lists the touchscreen's axes and viewport.
+  An image without one drops accessibility gestures while the service still
+  reports completion, and the suite's only touch check would read as a broken
+  app.
+- The selection demo writes more history than the view can show, so the fling
+  check has scrollback. Its forty rows fit on the eighty-row grid of the API 35
+  emulator, so "the fling scrolled back" could never pass there while it passed
+  on a phone's twenty-four rows; the demo now feeds `rows + 20` (at least 60).
+
 ### Added
 
 - A native sample build is ABI-aware. `samples/build.sh` still builds

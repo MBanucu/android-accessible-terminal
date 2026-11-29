@@ -237,9 +237,12 @@ profile instead of resizing at test time. [ci/emulator-e2e.sh](ci/emulator-e2e.s
 fails on a missing emulator, missing KVM, a non-x86_64 runtime, a different
 display profile, a missing Termux and an exit 77 from the suite; a skip is never
 green. It installs the pinned debuggable Termux universal APK, writes
-`allow-external-apps=true` through `run-as`, builds `libnative_terminal.so` for
-`arm64-v8a` and `x86_64`, installs the app and the probe, and checks that the
-x86_64 library loads before the suite starts.
+`allow-external-apps=true` through `run-as`, installs `python3` and `curses`
+into Termux (a fresh bootstrap has neither and every `tui-*`/`tty-*` check runs
+its program with `python3`), builds `libnative_terminal.so` for `arm64-v8a` and
+`x86_64`, installs the app and the probe, checks that the x86_64 library loads,
+and launches the app once the way a suite check does (`pm clear` included) to
+require its `evidence.txt` before the suite starts.
 
 This job is **API 35 x86_64 compatibility coverage, not a Blackview XPLORE 2**.
 It cannot reproduce the Dimensity 8300, DokeOS 4.2, the MediaTek encoder, the
@@ -449,7 +452,6 @@ accessibility settings back afterwards.
 - **Not a transport.** An app-owned `forkpty` pty and Termux's `RUN_COMMAND`
   session are both in the sample, and both are the caller's business. The size
   callback is the whole contract between the view and the program.
-- **Not verified against TalkBack**, only against an `AccessibilityService`
 - **Not verified against TalkBack**, only against an `AccessibilityService`
   probe, on one phone (Android 15, API 35) and, for API 35 x86_64 compatibility
   only, on the hosted emulator described above. Passes there are not a TalkBack

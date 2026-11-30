@@ -922,11 +922,18 @@ await_screen() {
     return 1
 }
 
+# The row helpers are their own file so the deviceless tests can source them
+# without an adb device; see test/test_e2e_rows.py.
+source "$here/e2e-rows.sh"
+
 dump() {
     # The provider answers in the call and still writes the named file, so one
-    # adb round trip is both the command and the read.
-    device shell "content call --uri $PROBE_CONTROL --method dump \
-        --extra pkg:s:$APP --arg '$1' >/dev/null 2>&1; cat $PROBE_FILES/$1.txt" 2>/dev/null
+    # adb round trip is both the command and the read. The provider appends, so
+    # the old file is removed first: a retry must not read the tree it replaced,
+    # and a failed call must be an empty answer rather than the previous dump.
+    device shell "rm -f $PROBE_FILES/$1.txt; content call --uri $PROBE_CONTROL \
+        --method dump --extra pkg:s:$APP --arg '$1' >/dev/null 2>&1; \
+        cat $PROBE_FILES/$1.txt" 2>/dev/null
 }
 
 # Kills a process and everything under it. A plain kill is not enough for a
@@ -1818,15 +1825,15 @@ test_selection_and_copy() {
     local target_col target_x target_y reply mark state_line selected_b64 clipboard_b64
     local selected clipboard expected scroll before
     tree=$(dump e2e-selection)
-    line=$(printf '%s\n' "$tree" | grep -aF 'bounds=' \
+    line=$(app_tree "$tree" | grep -aF 'bounds=' \
         | grep -aF 'COPY-ONE first second' | head -1)
     bounds=$(printf '%s\n' "$line" | sed -n \
         's/.*bounds=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p')
-    row2_line=$(printf '%s\n' "$tree" | grep -aF 'bounds=' \
+    row2_line=$(app_tree "$tree" | grep -aF 'bounds=' \
         | grep -aF 'COPY-TWO third fourth' | head -1)
     row2_bounds=$(printf '%s\n' "$row2_line" | sed -n \
         's/.*bounds=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p')
-    foot_line=$(printf '%s\n' "$tree" | grep -aF 'bounds=' \
+    foot_line=$(app_tree "$tree" | grep -aF 'bounds=' \
         | grep -aF 'SELECTION-BOTTOM end' | head -1)
     foot_bounds=$(printf '%s\n' "$foot_line" | sed -n \
         's/.*bounds=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p')
@@ -1969,7 +1976,7 @@ test_selection_and_copy() {
     # survives a row resize, so this is the range that must stay valid when the
     # window shrinks underneath it.
     tree=$(dump e2e-selection-scrolled)
-    hist_line=$(printf '%s\n' "$tree" | grep -aF 'bounds=' \
+    hist_line=$(app_tree "$tree" | grep -aF 'bounds=' \
         | grep -aF 'SELECTION-HISTORY-' | head -1)
     hist_bounds=$(printf '%s\n' "$hist_line" | sed -n \
         's/.*bounds=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p')
@@ -2026,11 +2033,34 @@ test_selection_and_copy() {
         bad "selection: after the resize scroll '${scroll:-0}' and selection '$selected'"
     fi
 
-    tree=$(dump e2e-selection-resized)
-    if printf '%s\n' "$tree" | grep -aqF "$hist_text"; then
+    # A resize makes the service re-walk the view, and the first tree after it
+    # can still be the one from before the scroll, or have no window at all.
+    # Wait for the row to appear, but never turn "never" into "passed": a row
+    # that is really gone still fails this check.
+    if await_dump_row e2e-selection-resized "$hist_text" 8; then
         ok "selection: the selected history row is still visible after the resize"
+        if [ "$ROW_DUMPS" -gt 1 ]; then
+            say "  selection: the row was absent from dump 1 and present in dump $ROW_DUMPS (${ROW_SECONDS}s); the tree lagged the resize"
+        fi
     else
-        bad "selection: the history row left the view when it shrank"
+        # A row that never appears is the bug this check is about, so the
+        # failure has to say what the tree did contain: a call that failed,
+        # a window with no rows, or rows that no longer include this one are
+        # three different causes and used to read the same.
+        bad "selection: the history row '$hist_text' left the view when it shrank"
+        say "  selection: the row was in none of $ROW_DUMPS dump(s) over ${ROW_SECONDS}s"
+        row_count=$(dump_app_row_texts "$ROW_LAST" | wc -l | tr -d ' ')
+        say "  selection: the last tree has $row_count app row(s); wanted '$hist_text'"
+        if [ -z "$ROW_LAST" ]; then
+            say "  selection: the probe returned no tree at all (the dump call failed)"
+        else
+            say "  selection: windows=$(printf '%s\n' "$ROW_LAST" \
+                | sed -n 's/^windows=//p' | head -1) active_root=$(app_tree "$ROW_LAST" \
+                | sed -n '1s/^-- active root //p')"
+            dump_app_row_texts "$ROW_LAST" | sed -n '/^SELECTION-HISTORY-/p' | head -6 \
+                | sed 's/^/    text=/'
+        fi
+        say "  selection: after the resize scroll=${scroll:-?} selected='$selected'"
     fi
 
     mark=$(evidence_bytes)

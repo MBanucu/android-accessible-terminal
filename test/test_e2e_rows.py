@@ -10,6 +10,7 @@ preview is another window, and its node can hold the copied range's words.
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -211,6 +212,96 @@ class AwaitDumpRowTests(unittest.TestCase):
         self.assertEqual("1", values["status"])
         self.assertEqual("ROW-1 filler", values["first"])
         self.assertEqual("ROW-9 filler", values["last"])
+
+
+class AwaitDumpRowsTests(unittest.TestCase):
+    """The bounded wait for several rows in one dump, with a fake dump."""
+
+    def run_wait(self, trees: list[str], wanted: list[str], tries: int = 3):
+        with tempfile.TemporaryDirectory() as directory:
+            for number, body in enumerate(trees, 1):
+                Path(directory, f"{number}.txt").write_text(body)
+            Path(directory, "last.txt").write_text(trees[-1])
+            arguments = " ".join(shlex.quote(row) for row in wanted)
+            script = "\n".join([
+                "ROW_WAIT_STEP=0",
+                "dump() {",
+                # The helper reads a dump in a command substitution, so a shell
+                # variable would not survive between reads; a counter file does.
+                f'    n=$(cat "{directory}/n" 2>/dev/null || echo 0)',
+                "    n=$((n + 1))",
+                f'    echo "$n" > "{directory}/n"',
+                f'    if [ -f "{directory}/$n.txt" ]; then cat "{directory}/$n.txt";',
+                f'    else cat "{directory}/last.txt"; fi',
+                "}",
+                f"await_dump_rows probe {tries}{' ' + arguments if arguments else ''}",
+                "status=$?",
+                'printf "status=%s\\n" "$status"',
+                'printf "dumps=%s\\n" "$ROW_DUMPS"',
+                'printf "missing=%s\\n" "$ROW_MISSING"',
+                'printf "last=%s\\n" "$(dump_app_row_texts "$ROW_LAST" | paste -sd, -)"',
+            ])
+            return run_helper(script)
+
+    def parse(self, done: subprocess.CompletedProcess) -> dict[str, str]:
+        self.assertEqual(0, done.returncode, done.stderr)
+        values = {}
+        for line in done.stdout.splitlines():
+            key, _, value = line.partition("=")
+            values[key] = value
+        return values
+
+    def test_every_row_in_the_first_dump_is_a_match(self):
+        values = self.parse(self.run_wait(
+            [tree("ROW-1 filler", "ROW-2 filler", "ROW-3 filler")],
+            ["ROW-1 filler", "ROW-2 filler", "ROW-3 filler"]))
+        self.assertEqual("0", values["status"])
+        self.assertEqual("1", values["dumps"])
+        self.assertEqual("", values["missing"])
+
+    def test_rows_that_appear_together_on_the_third_dump_are_a_match(self):
+        values = self.parse(self.run_wait([
+            tree("ROW-1 filler"),
+            tree("ROW-1 filler"),
+            tree("ROW-1 filler", "ROW-2 filler", "ROW-3 filler"),
+        ], ["ROW-1 filler", "ROW-2 filler", "ROW-3 filler"]))
+        self.assertEqual("0", values["status"])
+        self.assertEqual("3", values["dumps"])
+
+    def test_a_row_that_never_appears_fails_and_is_named(self):
+        values = self.parse(self.run_wait([
+            tree("ROW-1 filler", "ROW-2 filler"),
+            tree("ROW-1 filler", "ROW-2 filler"),
+        ], ["ROW-1 filler", "ROW-3 filler"], tries=4))
+        self.assertEqual("1", values["status"])
+        self.assertEqual("4", values["dumps"])
+        self.assertEqual("ROW-3 filler", values["missing"])
+
+    def test_rows_split_across_dumps_do_not_pass(self):
+        # Coordinates from two frames would describe a screen that never
+        # existed, so a row that appears only after an earlier one left is not
+        # a match.
+        values = self.parse(self.run_wait([
+            tree("ROW-1 filler"),
+            tree("ROW-2 filler"),
+            tree("ROW-2 filler"),
+        ], ["ROW-1 filler", "ROW-2 filler"]))
+        self.assertEqual("1", values["status"])
+        self.assertEqual("ROW-1 filler", values["missing"])
+
+    def test_no_wanted_rows_never_passes(self):
+        values = self.parse(self.run_wait([tree("ROW-1 filler")], []))
+        self.assertEqual("1", values["status"])
+        self.assertEqual("0", values["dumps"])
+
+    def test_another_windows_row_does_not_satisfy_the_wait(self):
+        preview = "ROW-2 filler\\nROW-3 filler"
+        values = self.parse(self.run_wait([
+            tree("ROW-1 filler", preview=preview),
+            tree("ROW-1 filler", preview=preview),
+        ], ["ROW-1 filler", "ROW-2 filler"]))
+        self.assertEqual("1", values["status"])
+        self.assertEqual("ROW-2 filler", values["missing"])
 
 
 if __name__ == "__main__":

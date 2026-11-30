@@ -2,9 +2,10 @@
 # Post-merge end-to-end run of samples/e2e.sh on a hosted emulator.
 #
 # The `emulator-e2e` workflow runs this inside a fresh API 35 google_apis x86_64
-# AVD with the Blackview's logical display (1440x3200 at 560 dpi, i.e. 411x914
-# dp). It is also a plain shell script, so the same sequence can be run by hand
-# against an attached emulator:
+# AVD with the display the phone reports (1440x3200 at 640 dpi, i.e. 360x800 dp;
+# `wm size` and `wm density` have no override on the phone). It is also a plain
+# shell script, so the same sequence can be run by hand against an attached
+# emulator:
 #
 #   bash ci/emulator-e2e.sh --preflight   # only the fail-closed device checks
 #   bash ci/emulator-e2e.sh               # full run (installs Termux + both APKs)
@@ -57,12 +58,14 @@ APP_APK_DEFAULT="$ROOT/samples/out/native-terminal.apk"
 API_LEVEL="35"
 DEVICE_ABI="x86_64"
 # The hosted job cannot match the phone's SoC, DokeOS or 120 Hz, but it can match
-# the logical display: 1440x3200 at 560 dpi is 411x914 dp, the XPLORE 2's size.
-# The profile is set in the AVD config before the emulator starts; this script
-# verifies it instead of changing it, because a display override at test time
-# would make the run pass on a profile the phone does not have.
+# the display the phone reports: 1440x3200 at 640 dpi with no override, i.e.
+# 360x800 dp. The profile is set in the AVD config before the emulator starts;
+# this script verifies it instead of changing it, because a display override at
+# test time would make the run pass on a profile the phone does not have. The
+# grid is logged afterwards, not checked: its rows follow the window and the IME,
+# while the density is a property of the AVD.
 DISPLAY_SIZE="1440x3200"
-DISPLAY_DENSITY="560"
+DISPLAY_DENSITY="640"
 KVM_DEVICE="${KVM_DEVICE:-/dev/kvm}"
 
 # The suite is samples/e2e.sh; the override exists for the deviceless tests,
@@ -121,9 +124,10 @@ need() {
 # --- the fail-closed pieces the deviceless tests call ---------------------------
 #
 # The suite needs exactly one attached emulator, an x86_64 runtime, KVM behind
-# it and the phone's logical display. Each of these is read from adb output by a
-# pure function, so test/test_emulator_e2e.py can check the refusal without an
-# emulator: sourcing this file defines the functions and does nothing else.
+# it and the display profile the phone reports. Each of these is read from adb
+# output by a pure function, so test/test_emulator_e2e.py can check the refusal
+# without an emulator: sourcing this file defines the functions and does nothing
+# else.
 
 # The serial of the emulator to use, from `adb devices` on stdin. A physical
 # serial is never accepted: the phone lane is the self-hosted job, and a run

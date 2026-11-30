@@ -181,7 +181,7 @@ def workflow_failures(text: str, root: Path = ROOT) -> list[str]:
             failures.append("pre-emulator-launch-script continues onto another line")
         for key, expected in (("hw.lcd.width", "1440"),
                               ("hw.lcd.height", "3200"),
-                              ("hw.lcd.density", "560")):
+                              ("hw.lcd.density", "640")):
             if f"{key}={expected}" not in value:
                 failures.append(
                     f"pre-emulator-launch-script does not set {key}={expected}")
@@ -207,7 +207,7 @@ class WorkflowScriptTests(unittest.TestCase):
         self.assertIn('config.ini', launch)
         self.assertIn("hw.lcd.width=1440", launch)
         self.assertIn("hw.lcd.height=3200", launch)
-        self.assertIn("hw.lcd.density=560", launch)
+        self.assertIn("hw.lcd.density=640", launch)
         # A `wm size` at test time would make the run prove a size the phone does
         # not report; the script may only verify.
         scripts = entries["script"]

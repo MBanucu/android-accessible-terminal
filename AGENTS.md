@@ -24,6 +24,13 @@ non-zero exit code; do not hand-drive the keyguard. The PIN is in
 in a log, or in an issue. Two adb transports to the same phone are normal; use
 the serial `phone-state` prints.
 
+The exact-device suite is wrapped: `bash ci/device.sh` runs the preflight, the
+suite and the stay-on restore, passes `--serial` through, exports the chosen
+serial as `ANDROID_SERIAL`, and exits 3 (skip) when no phone is usable. Suite
+arguments go after `--`, for example `bash ci/device.sh -- --only tui-echo`.
+It never records a screenstream video (`--no-record`). Do not start the suite
+by hand instead; if the wrapper is missing something, fix the wrapper.
+
 ## Commits
 
 Conventional Commits, one change per commit. Author and committer

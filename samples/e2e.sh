@@ -1494,7 +1494,11 @@ test_session_resize_follows_the_view() {
 # --- what a service can read --------------------------------------------------
 
 test_rows_and_events() {
-    launch
+    # This check is the accessibility tree and its events, not the keyboard. An
+    # IME that opens after the demo has drawn shrinks the window under it; #42
+    # keeps the bottom rows and moves the demo's top rows into history, where
+    # they are no longer row nodes. Keep the window at the page's own size.
+    launch --ez noIme true
     # The old poll gave the view a second to draw; the wait for launch evidence
     # does not, so the rows this check reads are waited for explicitly.
     await_rows 5 10

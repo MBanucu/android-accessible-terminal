@@ -89,7 +89,8 @@ EOF
 # here: the suite records the run, writes the UI recording and dispatches
 # selection gestures through the embedded copy. The control surface is a
 # separate published AAR, and the screenstream classes reference it, so both
-# jars have to be on javac's classpath and, merged, in d8's input.
+# jars are merged into the one the tool is given: apkbuild also forwards its
+# classpath to d8, and d8 does not accept a colon-separated path there.
 stream_version=${SCREENSTREAM_VERSION:-0.5.1}
 if ! stream=$(fetch_aar io.github.mbanucu screenstream "$stream_version"); then
     echo "could not get screenstream $stream_version from Maven Central" >&2
@@ -102,9 +103,9 @@ fi
 
 mkdir -p "$out"
 
-# The one jar to dex: the two published AARs' classes. Cached beside the
-# fetched artifacts, because both builds (canonical and legacy) take it and it
-# only changes when SCREENSTREAM_VERSION does.
+# The one jar for both compile names and dex: the two published AARs' classes.
+# Cached beside the fetched artifacts, because both builds (canonical and legacy)
+# take it and it only changes when SCREENSTREAM_VERSION does.
 deps_dir=$out/m2/io/github/mbanucu/screenstream/$stream_version
 deps=$deps_dir/screenstream-$stream_version-deps.jar
 if [ ! -f "$deps" ]; then
@@ -136,8 +137,7 @@ build_apk() { # manifest name
         --manifest "$manifest" \
         --sources "$here/src" \
         --res "$here/res" \
-        --classpath "$control" --classpath "$stream" \
-        --include "$deps" \
+        --classpath "$deps" --include "$deps" \
         --release 17 --min-sdk 24 --target-sdk 35 \
         --out "$out/$name"
     (cd "$out" && sha256sum "$name" > "$name.sha256")

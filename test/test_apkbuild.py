@@ -110,11 +110,12 @@ class BuildScriptTests(unittest.TestCase):
         probe = self.texts["a11y-probe/build.sh"]
         self.assertIn("AndroidManifest-legacy.xml", probe)
         self.assertIn('--out "$out/$name"', probe)
-        # The probe's two published jars are merged into the one file the tool's
-        # dex step accepts; both remain on javac's classpath.
-        self.assertIn('--classpath "$control" --classpath "$stream"', probe)
+        # The probe's two published jars are merged into the one file apkbuild
+        # gives both javac and d8; a classpath of two entries would be joined
+        # with ':' and d8 would read that as one missing path.
+        self.assertIn('--classpath "$deps" --include "$deps"', probe)
         self.assertIn('merge_jars "$deps.tmp" "$empty" "$control" "$stream"', probe)
-        self.assertIn('--include "$deps"', probe)
+        self.assertNotIn('--classpath "$control"', probe)
         self.assertNotIn('--include "$control"', probe)
         self.assertNotIn('--include "$stream"', probe)
         # The release workflow uploads the .sha256 next to each APK.

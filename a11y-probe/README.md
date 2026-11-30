@@ -28,9 +28,9 @@ bash a11y-probe/build.sh
 ```
 
 The build needs the SDK's tools (`aapt2`, `d8`, `zipalign`, `apksigner`,
-`javac`, `keytool`) and no Gradle. The screen stream is a published dependency,
-taken from Maven Central and checked against the `.sha1` the repository serves;
-`SCREENSTREAM_VERSION` pins it. The APKs are signed with the local debug key, so
+`javac`, `keytool`) and no Gradle. The screen stream and its control surface are
+published dependencies, taken from Maven Central and checked against the `.sha1`
+the repository serves; `SCREENSTREAM_VERSION` pins both. The APKs are signed with the local debug key, so
 they install with `adb install -r` on a test device and are not release-signed.
 
 `ADB_CONNECT=0` stops the build looking for a wireless-debugging port afterwards.
@@ -445,8 +445,9 @@ run where there is no phone.
 
 | path | what it is |
 |---|---|
-| `AndroidManifest.xml` | app id, version, the service, the provider, the command receiver |
+| `AndroidManifest.xml` | app id, version, the probe service, the embedded screenstream service/UI service/control provider, the probe provider and the command receiver |
 | `res/xml/probe.xml` | the accessibility service's capabilities |
+| `res/xml/screenstream_accessibility.xml` | the embedded UI service's capabilities (tree, gestures) |
 | `src/io/github/mbanucu/a11yprobe/ProbeService.java` | the service: dumps, actions, events, waits |
 | `src/io/github/mbanucu/a11yprobe/ProbeProvider.java` | the synchronous `content call` surface |
 | `src/io/github/mbanucu/a11yprobe/ProbeCommand.java` | the broadcast commands, kept for one release |

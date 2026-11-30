@@ -3,11 +3,12 @@ name: emulator-e2e
 # Post-merge proof that a merged change still builds, installs and runs
 # samples/e2e.sh on a real Android runtime. This is x86_64 compatibility
 # coverage, not the release gate: the AVD is API 35 google_apis x86_64 with a
-# 1440x3200 at 640 dpi display (360x800 dp), the profile the XPLORE 2 reports
-# from `wm size` and `wm density` with no override, while the verified target is
-# aarch64 on the self-hosted Blackview XPLORE 2. The SoC, DokeOS, camera,
-# Wi-Fi 6E, NFC, IR and 120 Hz are not reproducible here. The self-hosted
-# `e2e suite (device)` job remains the exact-device gate.
+# 1080x2400 at 480 dpi display, which is the XPLORE 2's 360x800 dp layout at
+# 0.75 scale. The exact 1440x3200 at 640 dpi profile is on the self-hosted
+# `e2e suite (device)` job, because the AVD's software AVC encoder refuses to
+# configure at 1440x3200 and the run must record; the SoC, DokeOS, camera,
+# Wi-Fi 6E, NFC, IR and 120 Hz are not reproducible here either. The
+# self-hosted job remains the exact-device gate.
 #
 # The job fails on a missing emulator, no KVM, a non-x86_64 ABI, the wrong
 # display profile, a missing Termux or exit 77 from samples/e2e.sh; a skip is
@@ -130,12 +131,15 @@ jobs:
             -no-boot-anim -camera-back none -camera-front none
           # The display profile belongs to the AVD, not to the test: a `wm size`
           # at test time would leave the run proving a size the phone does not
-          # report. One line, because the action splits its scripts on newlines
-          # and every line is its own `sh -c`. The three keys are removed and
-          # re-appended so an image whose profile omits one still gets it;
-          # `grep -c` then proves the AVD has exactly those values.
+          # report. 1080x2400 at 480 dpi is the phone's 360x800 dp layout; the
+          # x86_64 software AVC encoder refuses 1440x3200, so the emulator job
+          # records at 0.75 scale while the self-hosted exact-device job keeps
+          # the native profile. One line, because the action splits its scripts
+          # on newlines and every line is its own `sh -c`. The three keys are
+          # removed and re-appended so an image whose profile omits one still
+          # gets it; `grep -c` then proves the AVD has exactly those values.
           # test/test_emulator_script.py fails if this stops being one step.
-          pre-emulator-launch-script: cfg="$ANDROID_AVD_HOME/aat-emulator-api35.avd/config.ini"; grep -vE '^hw\.lcd\.(width|height|density)=' "$cfg" > "$cfg.new"; printf 'hw.lcd.width=1440\nhw.lcd.height=3200\nhw.lcd.density=640\n' >> "$cfg.new"; mv "$cfg.new" "$cfg"; test "$(grep -cxE 'hw.lcd.width=1440|hw.lcd.height=3200|hw.lcd.density=640' "$cfg")" = 3; grep -E '^hw.lcd.(width|height|density)=' "$cfg"
+          pre-emulator-launch-script: cfg="$ANDROID_AVD_HOME/aat-emulator-api35.avd/config.ini"; grep -vE '^hw\.lcd\.(width|height|density)=' "$cfg" > "$cfg.new"; printf 'hw.lcd.width=1080\nhw.lcd.height=2400\nhw.lcd.density=480\n' >> "$cfg.new"; mv "$cfg.new" "$cfg"; test "$(grep -cxE 'hw.lcd.width=1080|hw.lcd.height=2400|hw.lcd.density=480' "$cfg")" = 3; grep -E '^hw.lcd.(width|height|density)=' "$cfg"
           # One line, because the action splits `script` on newlines and runs
           # each line as its own /bin/sh -c. The whole sequence is a file under
           # ci/, called as one command; test/test_emulator_script.py guards it.
@@ -153,6 +157,5 @@ jobs:
           path: |
             out/emulator/
             samples/out/device-state.txt
-            samples/out/frames/
           if-no-files-found: warn
           retention-days: 7

@@ -10,9 +10,10 @@
 #
 # The pipeline is the shared, pinned third_party/termux-apkbuild; what stays here
 # is what is the probe's: two manifests built from one source set, and the
-# screenstream dependency. The screen stream is a published AAR, taken from Maven
-# Central and checked against the .sha1 the repository serves, the same way
-# samples/build.sh takes it. SCREENSTREAM_VERSION pins it.
+# screenstream dependency. The screen stream and its control surface are
+# published AARs, taken from Maven Central and checked against the .sha1 the
+# repository serves, the same way samples/build.sh takes them.
+# SCREENSTREAM_VERSION pins both.
 #
 # The version is in AndroidManifest.xml and is the APK's version: the release
 # workflow uploads the file whose name carries it, and `probe.sh version` asks
@@ -51,13 +52,69 @@ PUBLISHED_M2=$out/m2
 # shellcheck source=../samples/published.sh
 . "$root/samples/published.sh"
 
-stream_version=${SCREENSTREAM_VERSION:-0.2.0}
+# The tool's dex command takes one input and one classpath file, so related jars
+# are merged into the one the tool is given. d8 still runs inside the tool; this
+# is packaging, not a build step of our own. META-INF is skipped so a
+# dependency's index does not stand in for the probe's. This is the same helper
+# samples/build.sh uses for its related jars.
+merge_jars() { # out classes-dir include...
+    local out=$1 classes=$2
+    shift 2
+    python3 - "$out" "$classes" "$@" <<'EOF'
+import os, sys, zipfile
+out, classes, jars = sys.argv[1], sys.argv[2], sys.argv[3:]
+seen = set()
+with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as dest:
+    for base, _, files in os.walk(classes):
+        for name in sorted(files):
+            path = os.path.join(base, name)
+            arc = os.path.relpath(path, classes)
+            if arc in seen:
+                continue
+            seen.add(arc)
+            dest.write(path, arc)
+    for jar in jars:
+        with zipfile.ZipFile(jar) as src:
+            for item in src.infolist():
+                if item.is_dir() or item.filename.startswith('META-INF/'):
+                    continue
+                if item.filename in seen:
+                    continue
+                seen.add(item.filename)
+                dest.writestr(item, src.read(item.filename))
+EOF
+}
+
+# 0.5.1 is the first release whose control surface and UI service are used
+# here: the suite records the run, writes the UI recording and dispatches
+# selection gestures through the embedded copy. The control surface is a
+# separate published AAR, and the screenstream classes reference it, so both
+# jars are merged into the one the tool is given: apkbuild also forwards its
+# classpath to d8, and d8 does not accept a colon-separated path there.
+stream_version=${SCREENSTREAM_VERSION:-0.5.1}
 if ! stream=$(fetch_aar io.github.mbanucu screenstream "$stream_version"); then
     echo "could not get screenstream $stream_version from Maven Central" >&2
     exit 1
 fi
+if ! control=$(fetch_aar io.github.mbanucu android-control-surface "$stream_version"); then
+    echo "could not get android-control-surface $stream_version from Maven Central" >&2
+    exit 1
+fi
 
 mkdir -p "$out"
+
+# The one jar for both compile names and dex: the two published AARs' classes.
+# Cached beside the fetched artifacts, because both builds (canonical and legacy)
+# take it and it only changes when SCREENSTREAM_VERSION does.
+deps_dir=$out/m2/io/github/mbanucu/screenstream/$stream_version
+deps=$deps_dir/screenstream-$stream_version-deps.jar
+if [ ! -f "$deps" ]; then
+    mkdir -p "$deps_dir"
+    empty=$(mktemp -d "${TMPDIR:-/tmp}/a11y-probe-deps.XXXXXX")
+    merge_jars "$deps.tmp" "$empty" "$control" "$stream"
+    rm -rf "$empty"
+    mv "$deps.tmp" "$deps"
+fi
 
 # The same manifest with the old application id and the old component names.
 # aapt2 resolves a relative name such as .ProbeService when it links, so the
@@ -70,6 +127,7 @@ mkdir -p "$(dirname "$legacy_manifest")"
 sed -e 's/package="io\.github\.mbanucu\.a11yprobe"/package="io.github.mbanucu.samples.a11yprobe"/' \
     -e 's/android:name="\./android:name="io.github.mbanucu.samples.a11yprobe./g' \
     -e 's/io\.github\.mbanucu\.a11yprobe\.control/io.github.mbanucu.samples.a11yprobe.control/g' \
+    -e 's/io\.github\.mbanucu\.a11yprobe\.screenstream/io.github.mbanucu.samples.a11yprobe.screenstream/g' \
     "$manifest" > "$legacy_manifest"
 
 build_apk() { # manifest name
@@ -79,7 +137,7 @@ build_apk() { # manifest name
         --manifest "$manifest" \
         --sources "$here/src" \
         --res "$here/res" \
-        --classpath "$stream" --include "$stream" \
+        --classpath "$deps" --include "$deps" \
         --release 17 --min-sdk 24 --target-sdk 35 \
         --out "$out/$name"
     (cd "$out" && sha256sum "$name" > "$name.sha256")

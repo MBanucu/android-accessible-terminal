@@ -46,8 +46,8 @@ case "$*" in
     *"getprop ro.build.version.sdk"*) echo "${FAKE_ADB_API:-35}"; exit 0 ;;
     *"getprop ro.product.cpu.abi"*) echo "${FAKE_ADB_ABI:-x86_64}"; exit 0 ;;
     *"getprop ro.product.model"*) echo Fake_API_35; exit 0 ;;
-    *"shell wm size"*) echo "Physical size: ${FAKE_ADB_SIZE:-1440x3200}"; exit 0 ;;
-    *"shell wm density"*) echo "Physical density: ${FAKE_ADB_DENSITY:-640}"; exit 0 ;;
+    *"shell wm size"*) echo "Physical size: ${FAKE_ADB_SIZE:-1080x2400}"; exit 0 ;;
+    *"shell wm density"*) echo "Physical density: ${FAKE_ADB_DENSITY:-480}"; exit 0 ;;
     *activity:created*) exit "${FAKE_EVIDENCE_EXIT:-1}" ;;
     *"shell dumpsys window"*)
         if [ -n "${FAKE_ADB_FOCUS+x}" ]; then
@@ -204,7 +204,7 @@ class HelperTests(unittest.TestCase):
         self.assertEqual("", done.stdout.strip())
 
     def test_the_display_profile_is_checked(self):
-        done = run_helper("check_display_profile 1440x3200 640")
+        done = run_helper("check_display_profile 1080x2400 480")
         self.assertEqual(0, done.returncode, done.stderr)
 
     def test_a_wrong_display_size_is_refused(self):
@@ -214,7 +214,7 @@ class HelperTests(unittest.TestCase):
         self.assertIn("hw.lcd.width", done.stderr)
 
     def test_a_wrong_density_is_refused(self):
-        done = run_helper("check_display_profile 1440x3200 420")
+        done = run_helper("check_display_profile 1080x2400 420")
         self.assertNotEqual(0, done.returncode)
         self.assertIn("420", done.stderr)
         self.assertIn("hw.lcd.density", done.stderr)
@@ -259,11 +259,11 @@ class PreflightTests(unittest.TestCase):
             run = (Path(env["EMULATOR_OUT"]) / "run.log").read_text(encoding="utf-8")
         self.assertEqual(0, done.returncode, done.stderr)
         self.assertIn("preflight ok: emulator-5554", done.stdout)
-        self.assertIn("1440x3200 at 640 dpi", done.stdout)
+        self.assertIn("1080x2400 at 480 dpi", done.stdout)
         # wm size and wm density are the device's own answers, logged so a run
         # can be compared with the phone without guessing from the AVD config.
-        self.assertIn("wm size: 1440x3200", run)
-        self.assertIn("wm density: 640 dpi", run)
+        self.assertIn("wm size: 1080x2400", run)
+        self.assertIn("wm density: 480 dpi", run)
 
     def test_a_launcher_that_has_not_focused_yet_does_not_fail_the_preflight(self):
         # A headless AVD can spend a minute without focus; the app launch is
@@ -306,14 +306,14 @@ class PreflightTests(unittest.TestCase):
             env = fake_env(directory, FAKE_ADB_SIZE="1080x1920")
             done = run_wrapper(["--preflight"], env)
         self.assertNotEqual(0, done.returncode)
-        self.assertIn("not 1440x3200", done.stderr)
+        self.assertIn("not 1080x2400", done.stderr)
 
     def test_a_wrong_density_does_not_pass(self):
         with tempfile.TemporaryDirectory() as directory:
             env = fake_env(directory, FAKE_ADB_DENSITY="420")
             done = run_wrapper(["--preflight"], env)
         self.assertNotEqual(0, done.returncode)
-        self.assertIn("not 640 dpi", done.stderr)
+        self.assertIn("not 480 dpi", done.stderr)
 
     def test_preflight_silences_system_error_dialogs(self):
         # A launcher ANR dialog took the focus the app gate waits for, while the
@@ -718,14 +718,14 @@ class SuiteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             suite = self.suite(
                 directory,
-                'echo "suite $* stream=$STREAM video=$VIDEO adb=$ADB"'
+                'echo "suite $* run=$E2E_RUN_DIR adb=$ADB"'
                 ' serial=$ANDROID_SERIAL; exit 0')
             env = fake_env(directory, E2E_SUITE=suite)
             done = run_wrapper(["--no-build", "--no-provision"], env)
         self.assertEqual(0, done.returncode, done.stderr)
-        self.assertIn("suite --no-record", done.stdout)
-        self.assertIn("stream=0", done.stdout)
-        self.assertIn("video=0", done.stdout)
+        # Recorded by default, and the run directory is under the artifact root.
+        self.assertIn("suite  run=", done.stdout)
+        self.assertIn("/out/run ", done.stdout)
         # A single-word ADB: samples/e2e.sh runs `timeout "$ADB" shell ...`, and
         # "adb -s emulator-5554" is not a program `timeout` can execute.
         self.assertIn("adb=adb ", done.stdout)
@@ -739,7 +739,7 @@ class SuiteTests(unittest.TestCase):
             done = run_wrapper(
                 ["--no-build", "--no-provision", "--only", "cursor,pty"], env)
         self.assertEqual(0, done.returncode, done.stderr)
-        self.assertIn("suite --no-record --only cursor,pty", done.stdout)
+        self.assertIn("suite --only cursor,pty", done.stdout)
 
     def test_an_unknown_argument_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:

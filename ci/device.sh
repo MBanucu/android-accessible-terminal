@@ -97,4 +97,6 @@ trap restore_state EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-bash samples/e2e.sh --no-record "$@"
+# Recorded by default: the run directory under samples/out/ is the artifact the
+# exact-device job uploads. A caller can still pass --no-record after `--`.
+bash samples/e2e.sh "$@"

@@ -182,9 +182,10 @@ drives every action against the probe's own fixture screen.
 Gradle (the steps are the pinned `third_party/termux-apkbuild`; see
 [docs/termux-build.md](docs/termux-build.md)), and `bash samples/e2e.sh` drives
 them on a connected device. The first
-sample build needs the network once: the screen stream and the sample's Termux
-intent contract are dependencies taken from Maven Central
-(`io.github.mbanucu:screenstream`, pinned by `SCREENSTREAM_VERSION`;
+sample build needs the network once: the screen stream and its control surface,
+and the sample's Termux intent contract, are dependencies taken from Maven
+Central (`io.github.mbanucu:screenstream` and
+`io.github.mbanucu:android-control-surface`, pinned by `SCREENSTREAM_VERSION`;
 `io.github.mbanucu:termux-run-command` and its `termux-result` dependency,
 pinned by `TERMUX_CMD_VERSION`/`TERMUX_RESULT_VERSION` and by
 `gradle/libs.versions.toml`) and cached under `samples/out/m2`, not a directory
@@ -232,19 +233,21 @@ android {
 
 ## Emulator coverage
 
-`.github/workflows/emulator-e2e.yml` runs `bash samples/e2e.sh --no-record` on
+`.github/workflows/emulator-e2e.yml` runs the recording `samples/e2e.sh` on
 every push to `main` and on `workflow_dispatch`, inside a fresh API 35
-`google_apis` x86_64 AVD. The AVD's config sets `hw.lcd.width=1440`,
-`hw.lcd.height=3200` and `hw.lcd.density=640` before the emulator starts: that
-is the profile the phone reports from `wm size` and `wm density` with no
-override, i.e. 360×800 dp, and the script verifies it instead of resizing at
-test time. Every run logs the device's `wm size`, its `wm density` and the grid
-the suite measured. The grid is recorded, not asserted: after the resize it is
-`80x28`, the phone's number, while the rows before the resize depend on whether
-the IME's layout has arrived yet (`80x47` when it has, `80x81` when it has not;
-the phone's run was `80x45 -> 80x28`). `samples/e2e.sh` has no dpi assertion of
-its own, on purpose: it runs on the phone too, and a density belongs to the
-device the AVD emulates, not to the suite.
+`google_apis` x86_64 AVD. The AVD's config sets `hw.lcd.width=1080`,
+`hw.lcd.height=2400` and `hw.lcd.density=480` before the emulator starts: that
+is the phone's 360×800 dp layout at 0.75 scale, and the script verifies it
+instead of resizing at test time. The native `1440x3200` at `640` dpi profile is
+what the self-hosted exact-device job uses; the AVD's software AVC encoder
+refuses to configure at 1440x3200, so a run on it could not record. Every run
+logs the device's `wm size`, its `wm density` and the grid the suite measured.
+The grid is recorded, not asserted: after the resize it is `80x28`, the phone's
+number (the dp width is the same), while the rows before the resize depend on
+whether the IME's layout has arrived yet (`80x47` when it has, `80x81` when it
+has not; the phone's run was `80x45 -> 80x28`). `samples/e2e.sh` has no dpi
+assertion of its own, on purpose: it runs on the phone too, and a density
+belongs to the device the AVD emulates, not to the suite.
 [ci/emulator-e2e.sh](ci/emulator-e2e.sh) fails on a missing emulator, missing
 KVM, a non-x86_64 runtime, a different display profile, a missing Termux and an
 exit 77 from the suite; a skip is never green. It installs the pinned
@@ -275,8 +278,10 @@ bash ci/emulator-e2e.sh --preflight   # the fail-closed device checks only
 bash ci/emulator-e2e.sh               # Termux, both APKs, then samples/e2e.sh
 ```
 
-The suite's recording stays off (`--no-record`); `STREAM=1` and `VIDEO=1` are
-not used there, and the only screenshot is the wrapper's own on failure.
+The emulator run is recorded like the phone run: the embedded screenstream
+capture writes the MP4, its frame sidecar, the UI recording and `run.json` into
+`out/emulator/run`, which the workflow uploads. `--no-record` remains the
+explicit fast path when the recording itself is not wanted.
 
 ### Exact-device run
 
@@ -303,8 +308,8 @@ phone:
 | 5 | no usable PIN source | exit 5, no suite |
 
 The wrapper exports the serial `phone-prepare` chose as `ANDROID_SERIAL` (pass
-`--serial` when two transports of the same phone are attached), runs
-`bash samples/e2e.sh --no-record`, and restores the previous
+`--serial` when two transports of the same phone are attached), runs the
+recording `bash samples/e2e.sh`, and restores the previous
 `stay_on_while_plugged_in` on the way out, including after a failed suite or
 `Ctrl-C`. The PIN is never named here or on any command line: `phone-prepare`
 reads `$PHONE_SECRETS`, whose readable copy is linked at

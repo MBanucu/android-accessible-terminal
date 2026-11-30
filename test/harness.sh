@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# The tools that drive the device - find its wireless-debugging port, keep the
-# connection alive, record the screen - are their own project, published to PyPI
-# as `adb-harness`. This installs the version pinned below into test/.deps/venv
-# the first time it is needed and runs its commands, so the suite drives the phone
-# with a release rather than a copy kept here, and a tool change has to be
-# released before this suite can use it.
+# The tools that find the device's wireless-debugging port and keep the
+# connection alive are their own project, published to PyPI as `adb-harness`.
+# This installs the version pinned below into test/.deps/venv the first time it
+# is needed and runs its commands, so the suite drives the phone with a release
+# rather than a copy kept here.
 #
-#   bash test/harness.sh capture show --dir samples/out/capture
 #   bash test/harness.sh connect --timeout 4
 #   bash test/harness.sh watch --status
 #   HARNESS_VERSION=0.3.0 bash test/harness.sh connect     # another release
@@ -14,7 +12,11 @@
 # HARNESS_SRC runs a checkout instead, for when a tool itself is what is being
 # changed:
 #
-#   HARNESS_SRC=../adb-harness bash test/harness.sh capture show
+#   HARNESS_SRC=../adb-harness bash test/harness.sh connect
+#
+# Recording is no longer one of these tools: samples/e2e.sh records through the
+# screenstream library embedded in the probe, which is also where its pixels and
+# UI events come from.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -22,8 +24,8 @@ version=${HARNESS_VERSION:-0.2.2}
 deps=$here/.deps
 venv=$deps/venv
 
-# adb-connect asks mDNS through python-zeroconf; capture and the watcher do not
-# need it, but the suite needs all three, so install the extra.
+# adb-connect asks mDNS through python-zeroconf; the watcher does not need it,
+# but the suite needs both, so install the extra.
 extras=${HARNESS_EXTRAS-mdns}
 
 # The watcher's pid and log have always lived with this suite's other scratch
@@ -41,7 +43,8 @@ fi
 install_tools() {
     [ -z "$src" ] || return 0
     local want="adb-harness${extras:+[$extras]}==$version"
-    if [ -x "$venv/bin/capture" ] && [ "$(cat "$deps/version" 2>/dev/null || true)" = "$want" ]; then
+    if [ -x "$venv/bin/adb-connect" ] \
+            && [ "$(cat "$deps/version" 2>/dev/null || true)" = "$want" ]; then
         return 0
     fi
     mkdir -p "$deps"
@@ -79,15 +82,14 @@ tool=${1:-}
 [ $# -gt 0 ] && shift
 
 case $tool in
-    capture) run capture capture "$@" ;;
     connect) run connect adb-connect "$@" ;;
     watch) run watch adb-watch "$@" ;;
     "")
-        echo "harness: name a tool: capture, connect or watch" >&2
+        echo "harness: name a tool: connect or watch" >&2
         exit 2
         ;;
     *)
-        echo "harness: unknown tool '$tool' (capture, connect, watch)" >&2
+        echo "harness: unknown tool '$tool' (connect or watch)" >&2
         exit 2
         ;;
 esac

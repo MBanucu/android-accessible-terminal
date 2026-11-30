@@ -1133,9 +1133,31 @@ test_tui_renders_and_responds() {
         bad "tui: the program never drew its box"
         return
     fi
-    local tree rows widths
-    tree=$(dump e2e-tui)
-    rows=$(printf '%s\n' "$tree" | grep -acE 'android.widget.TextView editable=false')
+    local tree rows widths menu='[File] [Edit] [View] [Help]'
+    # The app writes its evidence line when it draws, but the service rebuilds
+    # the accessibility node cache separately: the first dump can still hold a
+    # partly-populated tree (3 rows in the failing run) and no menu. Wait,
+    # bounded, for one dump that has both; the width and escape checks below
+    # read the same frame's evidence, so they must not be taken before the rows
+    # have arrived.
+    if await_dump_rows_at_least e2e-tui 30 8 "$menu"; then
+        tree=$ROW_TREE
+    else
+        tree=$ROW_LAST
+        say "  tui: no dump had 8 row nodes and the menu row; read $ROW_DUMPS dump(s) over ${ROW_SECONDS}s"
+        say "  tui: the last tree has $ROW_NODES row node(s)" \
+            "${ROW_MISSING:+and is missing '$ROW_MISSING'}"
+        if [ -z "$ROW_LAST" ]; then
+            say "  tui: the probe returned no tree at all (the dump call failed)"
+        else
+            say "  tui: windows=$(printf '%s\n' "$ROW_LAST" \
+                | sed -n 's/^windows=//p' | head -1) active_root=$(app_tree "$ROW_LAST" \
+                | sed -n '1s/^-- active root //p')"
+            dump_app_row_texts "$ROW_LAST" | head -12 | sed 's/^/    row=/'
+        fi
+    fi
+    rows=$(dump_app_row_nodes "$tree")
+    say "  tui: $rows row node(s) in dump $ROW_DUMPS (${ROW_SECONDS}s)"
     [ "$rows" -ge 8 ] \
         && ok "tui: the box is $rows row nodes, not one blob of text" \
         || bad "tui: only $rows row nodes in the tree"
@@ -1143,7 +1165,7 @@ test_tui_renders_and_responds() {
     [ "$widths" = "41 " ] \
         && ok "tui: every box row is 40 columns wide" \
         || bad "tui: the box rows are not aligned (widths: $widths)"
-    if printf '%s\n' "$tree" | grep -aqF '[File] [Edit] [View] [Help]'; then
+    if printf '%s\n' "$tree" | grep -aqF -- "$menu"; then
         ok "tui: the menu row is in the tree"
     else
         bad "tui: the menu row is missing from the tree"

@@ -110,7 +110,13 @@ class BuildScriptTests(unittest.TestCase):
         probe = self.texts["a11y-probe/build.sh"]
         self.assertIn("AndroidManifest-legacy.xml", probe)
         self.assertIn('--out "$out/$name"', probe)
-        self.assertIn('--include "$stream"', probe)
+        # The probe's two published jars are merged into the one file the tool's
+        # dex step accepts; both remain on javac's classpath.
+        self.assertIn('--classpath "$control" --classpath "$stream"', probe)
+        self.assertIn('merge_jars "$deps.tmp" "$empty" "$control" "$stream"', probe)
+        self.assertIn('--include "$deps"', probe)
+        self.assertNotIn('--include "$control"', probe)
+        self.assertNotIn('--include "$stream"', probe)
         # The release workflow uploads the .sha256 next to each APK.
         self.assertIn('sha256sum "$name" > "$name.sha256"', probe)
 

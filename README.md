@@ -1,5 +1,7 @@
 # android-accessible-terminal
 
+![The sample app's terminal on a phone: the row reading "pty open, 570 chars" inside a green focus rectangle, shell rows below it, and an empty $ prompt with the cursor at the bottom](docs/images/terminal-focus.png)
+
 A native Android `View` that draws a terminal grid and publishes it to
 accessibility services as rows, plus an editable prompt node. This is what lets a
 screen reader read and type into a terminal that is not an `EditText`.
@@ -467,6 +469,11 @@ the kitty keyboard query and OSC 10/11 colours. Point it at the pty's write path
 with no sink the screen stays quiet.
 
 ## The accessibility contract
+
+![A host terminal running nodes.py over a real uiautomator dump: five TextView rows with their bounds and text, then the EditText prompt node](docs/images/uiautomator-rows.png)
+
+The rows and the prompt are real accessibility nodes, not pixels: this is the
+same screen's dump, cut to the first five rows and the editable node.
 
 - one virtual child per non-blank row, id fixed by row position, class
   `android.widget.TextView`, with text, bounds, accessibility-focus actions and

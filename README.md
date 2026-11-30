@@ -278,6 +278,41 @@ bash ci/emulator-e2e.sh               # Termux, both APKs, then samples/e2e.sh
 The suite's recording stays off (`--no-record`); `STREAM=1` and `VIDEO=1` are
 not used there, and the only screenshot is the wrapper's own on failure.
 
+### Exact-device run
+
+The phone lane is the release gate: a real XPLORE 2, arm64, Termux and the
+DokeOS build that esbuild cannot reproduce. It is two calls, not a checklist:
+
+```bash
+bash ci/device.sh                      # preflight, suite, restore
+bash ci/device.sh --serial 192.168.77.232:5555
+bash ci/device.sh -- --only tui-echo   # suite arguments after --
+```
+
+`ci/device.sh` runs `phone-prepare --json --stay-on` first and **stops** on any
+non-zero exit from it, so the suite never starts on a locked or ambiguous
+phone:
+
+| `phone-prepare` exit | meaning | wrapper |
+|---|---|---|
+| 0 | prepared | the suite runs |
+| 1 | still locked after the attempts | exit 1, no suite |
+| 2 | usage / unreadable stay-on record | exit 2, no suite |
+| 3 | no single phone to work on | **exit 3 (skip, never green)** |
+| 4 | lockout | exit 4, no suite |
+| 5 | no usable PIN source | exit 5, no suite |
+
+The wrapper exports the serial `phone-prepare` chose as `ANDROID_SERIAL` (pass
+`--serial` when two transports of the same phone are attached), runs
+`bash samples/e2e.sh --no-record`, and restores the previous
+`stay_on_while_plugged_in` on the way out, including after a failed suite or
+`Ctrl-C`. The PIN is never named here or on any command line: `phone-prepare`
+reads `$PHONE_SECRETS`, whose readable copy is linked at
+`~/.config/phone-tools/phone-socks-secrets`.
+
+Install the toolkit with `pip install phone-tools` (or `nix run
+github:MBanucu/phone-tools`); it is not vendored in this repository.
+
 ## Use
 
 ```java

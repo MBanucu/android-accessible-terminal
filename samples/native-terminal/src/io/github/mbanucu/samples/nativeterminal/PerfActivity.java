@@ -72,6 +72,8 @@ public final class PerfActivity extends Activity {
     private static final int SCROLL_FRAMES = 90;
     private static final int SCROLL_STABLE_FRAMES = 8;
     private static final int MAX_SIZE_ATTEMPTS = 20;
+    /** How long a phase may make no progress before it is called a stall. */
+    private static final long STALL_MS = 30000;
     /** How many rows the scroll case puts into the 3000-row scrollback. */
     private static final int HISTORY_LINES = 3100;
 
@@ -87,11 +89,16 @@ public final class PerfActivity extends Activity {
     private int kind;
     private int sizeAttempts;
     private boolean sizing;
-    private boolean finished;
+    private volatile boolean finished;
+    private volatile int progress;
+    private int lastCols;
+    private int lastRows;
+    private int watchdog;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Log.i(TAG, "onCreate");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setSoftInputMode(
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
@@ -101,6 +108,14 @@ public final class PerfActivity extends Activity {
         setContentView(frame);
         deleteResult("perf.json");
         deleteResult("perf.jsonl");
+        Log.i(TAG, "create " + Build.MANUFACTURER + " " + Build.MODEL + " API "
+                + Build.VERSION.SDK_INT + " display "
+                + getWindowManager().getDefaultDisplay().getMode().getPhysicalWidth()
+                + "x"
+                + getWindowManager().getDefaultDisplay().getMode().getPhysicalHeight());
+        Thread watcher = new Thread(this::watchMainThread, "perf-main-watchdog");
+        watcher.setDaemon(true);
+        watcher.start();
         startCase(KIND_FEED, 29);
     }
 
@@ -116,6 +131,11 @@ public final class PerfActivity extends Activity {
         targetRows = rows;
         sizeAttempts = 0;
         sizing = true;
+        progress++;
+        Log.i(TAG, "case " + (nextKind == KIND_FEED ? "feed" : "scroll") + " target "
+                + TARGET_COLS + "x" + rows);
+        armWatchdog(current, "sizing the " + (nextKind == KIND_FEED ? "feed" : "scroll")
+                + " view to " + TARGET_COLS + "x" + rows);
         if (terminal != null) {
             frame.removeView(terminal);
         }
@@ -147,6 +167,12 @@ public final class PerfActivity extends Activity {
         if (current != generation || !sizing) {
             return;
         }
+        lastCols = cols;
+        lastRows = rows;
+        progress++;
+        Log.i(TAG, "grid " + cols + "x" + rows + " attempt " + sizeAttempts + " target "
+                + TARGET_COLS + "x" + targetRows + " view " + terminal.getWidth() + "x"
+                + terminal.getHeight());
         if (sizeAttempts++ >= MAX_SIZE_ATTEMPTS) {
             fail("could not make the grid " + TARGET_COLS + "x" + targetRows
                     + "; the view last reported " + cols + "x" + rows);
@@ -175,6 +201,8 @@ public final class PerfActivity extends Activity {
             return;
         }
         sizing = false;
+        progress++;
+        Log.i(TAG, "sized " + cols + "x" + rows);
         if (kind == KIND_FEED) {
             ui.postDelayed(() -> measureFeed(current), 250);
         } else {
@@ -185,9 +213,14 @@ public final class PerfActivity extends Activity {
     // --- feed-to-frame ---------------------------------------------------------
 
     private void measureFeed(int current) {
-        if (current != generation) {
+        if (current != generation || finished) {
             return;
         }
+        progress++;
+        Log.i(TAG, "feed " + TARGET_COLS + "x" + targetRows + " warm-up "
+                + FEED_WARMUP + " measured " + FEED_SAMPLES);
+        armWatchdog(current, "the " + FEED_SAMPLES + "-sample feed measurement at "
+                + TARGET_COLS + "x" + targetRows);
         List<Double> latencies = new ArrayList<>(FEED_SAMPLES);
         List<Double> feeds = new ArrayList<>(FEED_SAMPLES);
         terminal.feed("\u001b[2J\u001b[H");
@@ -196,10 +229,12 @@ public final class PerfActivity extends Activity {
     }
 
     private void warmFeed(int current, int left, Runnable done) {
-        if (current != generation) {
+        if (current != generation || finished) {
             return;
         }
+        progress++;
         if (left <= 0) {
+            Log.i(TAG, "feed warm-up done");
             done.run();
             return;
         }
@@ -210,12 +245,16 @@ public final class PerfActivity extends Activity {
 
     private void runFeed(int current, int index, List<Double> latencies,
             List<Double> feeds) {
-        if (current != generation) {
+        if (current != generation || finished) {
             return;
         }
         if (index >= FEED_SAMPLES) {
             finishFeed(latencies, feeds);
             return;
+        }
+        progress++;
+        if (index % 20 == 0) {
+            Log.i(TAG, "feed samples " + index + "/" + FEED_SAMPLES);
         }
         String chunk = chunk(index);
         long started = System.nanoTime();
@@ -223,7 +262,7 @@ public final class PerfActivity extends Activity {
         long returned = System.nanoTime();
         feeds.add((returned - started) / 1e6);
         Choreographer.getInstance().postFrameCallback(frameTime -> {
-            if (current != generation) {
+            if (current != generation || finished) {
                 return;
             }
             latencies.add((frameTime - started) / 1e6);
@@ -233,8 +272,10 @@ public final class PerfActivity extends Activity {
 
     private void finishFeed(List<Double> latencies, List<Double> feeds) {
         try {
+            JSONObject feedToFrame = stats(latencies);
+            Log.i(TAG, "feed done " + feedToFrame);
             JSONObject metrics = new JSONObject()
-                    .put("feedToFrameMs", stats(latencies))
+                    .put("feedToFrameMs", feedToFrame)
                     .put("feedMs", stats(feeds));
             JSONObject result = caseResult("feed-" + TARGET_COLS + "x" + targetRows, "feed",
                     metrics);
@@ -279,15 +320,21 @@ public final class PerfActivity extends Activity {
     // --- scroll ----------------------------------------------------------------
 
     private void measureScroll(int current) {
-        if (current != generation) {
+        if (current != generation || finished) {
             return;
         }
+        Log.i(TAG, "scroll history " + HISTORY_LINES + " lines into "
+                + TARGET_COLS + "x" + targetRows);
+        progress++;
+        armWatchdog(current, "filling the 3000-row scrollback");
         terminal.feed(history());
         waitFrames(2, () -> {
-            if (current != generation) {
+            if (current != generation || finished) {
                 return;
             }
             int before = terminal.scrollOffset();
+            Log.i(TAG, "scroll start offset " + before);
+            armWatchdog(current, "the fling frame measurement");
             fling();
             collectScrollFrames(current, before);
         });
@@ -345,10 +392,11 @@ public final class PerfActivity extends Activity {
         Choreographer.getInstance().postFrameCallback(new Choreographer.FrameCallback() {
             @Override
             public void doFrame(long frameTimeNanos) {
-                if (current != generation) {
+                if (current != generation || finished) {
                     return;
                 }
                 frames.add(frameTimeNanos);
+                progress++;
                 int offset = terminal.scrollOffset();
                 highest[0] = Math.max(highest[0], offset);
                 if (offset == last[0]) {
@@ -356,6 +404,10 @@ public final class PerfActivity extends Activity {
                 } else {
                     stable[0] = 0;
                     last[0] = offset;
+                }
+                if (frames.size() == 1 || frames.size() % 20 == 0) {
+                    Log.i(TAG, "scroll frames " + frames.size() + " offset " + offset
+                            + " peak " + highest[0]);
                 }
                 if (frames.size() >= SCROLL_FRAMES
                         || (frames.size() >= 20 && stable[0] >= SCROLL_STABLE_FRAMES)) {
@@ -373,8 +425,10 @@ public final class PerfActivity extends Activity {
             intervals.add((frames.get(i) - frames.get(i - 1)) / 1e6);
         }
         try {
+            JSONObject stats = stats(intervals);
+            Log.i(TAG, "scroll done " + stats + " rows " + (highest - before));
             JSONObject metrics = new JSONObject()
-                    .put("frameIntervalMs", stats(intervals))
+                    .put("frameIntervalMs", stats)
                     .put("scrollRows", highest - before)
                     .put("startOffset", before)
                     .put("peakOffset", highest);
@@ -412,6 +466,7 @@ public final class PerfActivity extends Activity {
     }
 
     private void record(JSONObject result) throws JSONException {
+        progress++;
         cases.put(result);
         appendLine(result);
         Log.i(TAG, "PERF " + result);
@@ -419,6 +474,9 @@ public final class PerfActivity extends Activity {
     }
 
     private void nextCase() {
+        if (finished) {
+            return;
+        }
         if (kind == KIND_FEED && targetRows == 29) {
             ui.postDelayed(() -> startCase(KIND_FEED, 44), 300);
         } else if (kind == KIND_FEED && targetRows == 44) {
@@ -434,8 +492,80 @@ public final class PerfActivity extends Activity {
         }
     }
 
+    /**
+     * Fails when a phase stops making progress, not after a fixed duration: a
+     * hosted software renderer is allowed to be slow as long as each frame
+     * arrives. The check runs on the UI thread; {@link #watchMainThread()}
+     * covers the case where that thread itself is blocked.
+     *
+     * <p>The token makes only the newest arm valid: the sizing watchdog from
+     * one case must not fire during the next.
+     */
+    private void armWatchdog(int current, String what) {
+        final int token = ++watchdog;
+        final int[] seen = {progress};
+        final long[] changedAt = {SystemClock.elapsedRealtime()};
+        final Runnable[] check = new Runnable[1];
+        check[0] = () -> {
+            if (current != generation || finished || token != watchdog) {
+                return;
+            }
+            long now = SystemClock.elapsedRealtime();
+            if (progress != seen[0]) {
+                seen[0] = progress;
+                changedAt[0] = now;
+            }
+            if (now - changedAt[0] >= STALL_MS) {
+                fail("no progress for " + (now - changedAt[0]) + " ms while " + what
+                        + " (last grid " + lastCols + "x" + lastRows + ", target "
+                        + TARGET_COLS + "x" + targetRows + ")");
+                return;
+            }
+            ui.postDelayed(check[0], 1000);
+        };
+        ui.postDelayed(check[0], 1000);
+    }
+
+    /**
+     * Logs the main thread's stack when it stops making progress. A phase
+     * watchdog that runs on that thread cannot fire while it is blocked in
+     * {@code feed}, a draw or a lock, which is exactly the failure this sample
+     * has to be able to name.
+     */
+    private void watchMainThread() {
+        Thread main = Looper.getMainLooper().getThread();
+        int seen = progress;
+        long changedAt = SystemClock.elapsedRealtime();
+        long lastDump = 0;
+        while (!finished) {
+            try {
+                Thread.sleep(2000);
+            } catch (InterruptedException stopped) {
+                return;
+            }
+            long now = SystemClock.elapsedRealtime();
+            if (progress != seen) {
+                seen = progress;
+                changedAt = now;
+                continue;
+            }
+            if (now - changedAt >= STALL_MS && now - lastDump >= STALL_MS) {
+                lastDump = now;
+                Log.e(TAG, "main thread stalled for " + (now - changedAt)
+                        + " ms with no progress; stack:");
+                for (StackTraceElement line : main.getStackTrace()) {
+                    Log.e(TAG, "  at " + line);
+                }
+            }
+        }
+    }
+
     private void fail(String message) {
+        if (finished) {
+            return;
+        }
         finished = true;
+        watchdog++;
         Log.e(TAG, message);
         try {
             writeSummary(false, message);

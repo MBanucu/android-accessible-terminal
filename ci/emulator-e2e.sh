@@ -75,6 +75,10 @@ KVM_DEVICE="${KVM_DEVICE:-/dev/kvm}"
 # which need an exit-77 skip without an emulator.
 SUITE="${E2E_SUITE:-$ROOT/samples/e2e.sh}"
 
+# The feed-to-frame measurement; the override is for the deviceless tests, which
+# provide a fake that writes a result instead of starting an activity.
+PERF="${PERF_SCRIPT:-$ROOT/samples/perf.sh}"
+
 MODE=run
 SERIAL_ARG=""
 BUILD=1
@@ -108,6 +112,7 @@ Environment:
   KVM_DEVICE               defaults to /dev/kvm
   ANDROID_NDK / CC         the compiler for the x86_64 JNI library
   E2E_SUITE                the suite to run (default: samples/e2e.sh)
+  PERF_SCRIPT              the measurement script (default: samples/perf.sh)
 
 Exit status: 0 only when the suite passes. A skip (exit 77) is a failure.
 EOF
@@ -704,7 +709,14 @@ install_apps() {
     # the install log beside it when the package is wrong.
     adb -s "$SERIAL" shell pm grant "$APP" "$PERMISSION" > "$OUT/pm-grant.txt" 2>&1 \
         || { cat "$OUT/pm-grant.txt" >&2; die "pm grant $PERMISSION failed"; }
+}
 
+# The accessibility service is enabled after the measurement, not before it.
+# The frame time is the terminal view's; an automation service walking the tree
+# and receiving a content-changed event per feed is a separate consumer, and on
+# a hosted AVD it is also a source of timing noise. The suite still runs with it
+# on, which is the configuration its checks are written for.
+enable_probe() {
     log "enabling the accessibility probe"
     ANDROID_SERIAL="$SERIAL" bash "$ROOT/probe.sh" enable 2>&1 | tee "$OUT/probe-enable.txt"
 }
@@ -718,9 +730,12 @@ install_apps() {
 run_perf() {
     log "measuring feed-to-frame latency (80x29, 80x44, 3000-row scroll)"
     local status
+    # The phone default is 120 s. A hosted software renderer is allowed to be
+    # slower; PerfActivity fails a phase that stops making progress, so this is
+    # only the outer bound for a run that is still advancing.
     set +e
     ADB=adb ANDROID_SERIAL="$SERIAL" \
-        bash "$ROOT/samples/perf.sh" --apk "$APP_APK" --out "$OUT" \
+        bash "$PERF" --apk "$APP_APK" --out "$OUT" --timeout "${PERF_TIMEOUT:-300}" \
         2>&1 | tee "$OUT/perf.txt"
     status=${PIPESTATUS[0]}
     set -e
@@ -892,6 +907,9 @@ main() {
     fi
 
     run_perf
+    if [ "$PROVISION" -eq 1 ]; then
+        enable_probe
+    fi
     run_suite
     log "ok: samples/e2e.sh passed on API $API $ABI"
 }

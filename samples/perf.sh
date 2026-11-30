@@ -165,15 +165,31 @@ run_measurement() {
         || { cat "$OUT/start.txt" >&2; die 1 "could not start $ACTIVITY"; }
 
     for ((attempt = 1; attempt <= TIMEOUT; attempt++)); do
-        if "$ADB" -s "$serial" shell "grep -q '\"complete\":true' '$FILES/perf.json'" \
-                >/dev/null 2>&1; then
-            log "measurement finished after ${attempt}s"
-            return 0
-        fi
+        local state
+        state=$("$ADB" -s "$serial" shell \
+            "if [ -f '$FILES/perf.json' ]; then grep -o '\"complete\":[a-z]*' '$FILES/perf.json' | tail -n 1; fi" \
+            2>/dev/null | tr -d '\r')
+        case $state in
+            *true*)
+                log "measurement finished after ${attempt}s"
+                return 0
+                ;;
+            *false*)
+                log "the measurement stopped with an error after ${attempt}s"
+                pull_result "$serial"
+                print_table "$OUT/perf.json" || true
+                die 1 "measurement failed; see $OUT/perf.json"
+                ;;
+        esac
         sleep 1
     done
 
-    "$ADB" -s "$serial" logcat -d -s TerminalPerf:I > "$OUT/logcat.txt" 2>&1 || true
+    # Pull whatever the app managed to write before the host gives up. A
+    # missing file and a file with three completed cases look the same to the
+    # next person otherwise, and the service can still be running its last case.
+    "$ADB" -s "$serial" pull "$FILES/perf.json" "$OUT/perf.json" >/dev/null 2>&1 || true
+    "$ADB" -s "$serial" pull "$FILES/perf.jsonl" "$OUT/perf.jsonl" >/dev/null 2>&1 || true
+    "$ADB" -s "$serial" logcat -d -s TerminalPerf:V > "$OUT/logcat.txt" 2>&1 || true
     "$ADB" -s "$serial" shell "am force-stop $APP" >/dev/null 2>&1 || true
     die 1 "no complete perf.json after ${TIMEOUT}s; see $OUT/logcat.txt"
 }

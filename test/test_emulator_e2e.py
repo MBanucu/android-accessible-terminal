@@ -79,11 +79,31 @@ def write_executable(path: Path, text: str) -> None:
     path.chmod(0o755)
 
 
+# A stand-in for samples/perf.sh: the wrapper's only contract with it is exit 0
+# and a complete perf.json under --out. The real script starts PerfActivity.
+FAKE_PERF = """#!/usr/bin/env bash
+out=""
+while (($#)); do
+    case $1 in
+        --out) out=$2; shift ;;
+        --out=*) out=${1#*=} ;;
+    esac
+    shift
+done
+mkdir -p "${out:-.}"
+cat > "${out:-.}/perf.json" <<'JSON'
+{"schema":1,"complete":true,"device":{"manufacturer":"Fake","model":"Fake","device":"fake","api":35,"widthPx":1440,"heightPx":3200,"densityDpi":560,"refreshHz":60},"budget":{"p95Ms":33.33,"maxMs":66.67,"basis":"fake"},"cases":[]}
+JSON
+"""
+
+
 def fake_env(directory: str, **settings: str) -> dict[str, str]:
     """A PATH with the fake adb, a fake KVM node and a writable cache."""
     bin_dir = Path(directory) / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
     write_executable(bin_dir / "adb", FAKE_ADB)
+    perf = Path(directory) / "perf.sh"
+    write_executable(perf, FAKE_PERF)
     kvm = Path(directory) / "kvm"
     kvm.write_text("", encoding="utf-8")
     env = os.environ.copy()
@@ -91,6 +111,7 @@ def fake_env(directory: str, **settings: str) -> dict[str, str]:
     env["KVM_DEVICE"] = str(kvm)
     env["EMULATOR_E2E_CACHE"] = str(Path(directory) / "cache")
     env["EMULATOR_OUT"] = str(Path(directory) / "out")
+    env["PERF_SCRIPT"] = str(perf)
     for key, value in settings.items():
         if value is None:
             env.pop(key, None)
@@ -731,6 +752,43 @@ class SuiteTests(unittest.TestCase):
         self.assertIn("adb=adb ", done.stdout)
         self.assertIn("serial=emulator-5554", done.stdout)
         self.assertIn("ok: samples/e2e.sh passed", done.stdout)
+        # The measurement is recorded and printed before the suite; timing is
+        # not an assertion, but the JSON must be complete.
+        self.assertIn("perf-json:", done.stdout)
+        self.assertLess(done.stdout.index("perf-json:"),
+                        done.stdout.index("suite  run="))
+
+    def test_a_failing_perf_measurement_stops_before_the_suite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            suite = self.suite(directory, 'echo "suite ran"; exit 0')
+            perf = Path(directory) / "perf-fail.sh"
+            write_executable(perf, "#!/bin/sh\n echo 'no device' >&2; exit 3\n")
+            env = fake_env(directory, E2E_SUITE=suite, PERF_SCRIPT=str(perf))
+            done = run_wrapper(["--no-build", "--no-provision"], env)
+        self.assertNotEqual(0, done.returncode)
+        self.assertIn("perf.sh failed (exit 3)", done.stderr)
+        self.assertNotIn("suite ran", done.stdout)
+
+    def test_an_incomplete_perf_result_fails_the_wrapper(self):
+        with tempfile.TemporaryDirectory() as directory:
+            suite = self.suite(directory, 'echo "suite ran"; exit 0')
+            perf = Path(directory) / "perf-incomplete.sh"
+            write_executable(
+                perf,
+                "#!/bin/sh\n"
+                "out=\n"
+                "while [ $# -gt 0 ]; do\n"
+                "  case $1 in --out) out=$2; shift ;; --out=*) out=${1#*=} ;; esac\n"
+                "  shift\n"
+                "done\n"
+                "mkdir -p \"$out\"\n"
+                "printf '%s\\n' '{\"schema\":1,\"complete\":false,\"cases\":[]}'"
+                " > \"$out/perf.json\"\n")
+            env = fake_env(directory, E2E_SUITE=suite, PERF_SCRIPT=str(perf))
+            done = run_wrapper(["--no-build", "--no-provision"], env)
+        self.assertNotEqual(0, done.returncode)
+        self.assertIn("not complete", done.stderr)
+        self.assertNotIn("suite ran", done.stdout)
 
     def test_only_is_passed_through_to_the_suite(self):
         with tempfile.TemporaryDirectory() as directory:

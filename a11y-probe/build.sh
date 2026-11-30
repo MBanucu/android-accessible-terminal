@@ -45,62 +45,11 @@ done
 # --- published dependency ------------------------------------------------------
 # An AAR is a zip with classes.jar inside. The sha1 check is not ceremony: this
 # build takes code from the network, so it verifies it got what it asked for.
-fetch_aar() {
-    local group=$1 artifact=$2 aar_version=$3
-    local dir=$out/m2/${group//.//}/$artifact/$aar_version
-    local jar=$dir/$artifact-$aar_version-classes.jar
-    if [ ! -f "$jar" ]; then
-        # A shared CI egress IP gets 429 from repo1 often enough that a single
-        # download is not reliable. Try Google's Maven Central mirror first, then
-        # the canonical host; each URL is retried and the checksum is still from
-        # the same repository that served the AAR.
-        local bases=(
-            https://maven-central.storage-download.googleapis.com/maven2
-            https://repo1.maven.org/maven2
-        )
-        local base='' ok=''
-        echo "== $artifact $aar_version: Maven Central ==" >&2
-        mkdir -p "$dir"
-        for base in "${bases[@]}"; do
-            if curl --fail --silent --show-error --location \
-                    --retry 4 --retry-delay 2 --retry-max-time 60 \
-                    -o "$dir/$artifact-$aar_version.aar" \
-                    "$base/${group//.//}/$artifact/$aar_version/$artifact-$aar_version.aar"; then
-                ok=1
-                break
-            fi
-            echo "$artifact $aar_version is not at $base" >&2
-        done
-        if [ -z "$ok" ]; then
-            rmdir "$dir" 2>/dev/null
-            return 1
-        fi
-        local want got
-        if ! want=$(curl --fail --silent --show-error --location \
-                --retry 4 --retry-delay 2 --retry-max-time 60 \
-                "$base/${group//.//}/$artifact/$aar_version/$artifact-$aar_version.aar.sha1"); then
-            echo "$artifact-$aar_version.aar: the repository publishes no sha1" >&2
-            return 1
-        fi
-        got=$(sha1sum "$dir/$artifact-$aar_version.aar" | cut -d' ' -f1)
-        if [ "$want" != "$got" ]; then
-            echo "$artifact-$aar_version.aar: sha1 $got, repository says $want" >&2
-            rm -f "$dir/$artifact-$aar_version.aar"
-            return 1
-        fi
-        if ! python3 - "$dir/$artifact-$aar_version.aar" "$jar" <<'EOF'
-import sys, zipfile
-with zipfile.ZipFile(sys.argv[1]) as aar, open(sys.argv[2], 'wb') as jar:
-    jar.write(aar.read('classes.jar'))
-EOF
-        then
-            echo "$artifact-$aar_version.aar: no classes.jar inside" >&2
-            rm -f "$jar"
-            return 1
-        fi
-    fi
-    printf '%s' "$jar"
-}
+# The fetch is shared with samples/build.sh; PUBLISHED_M2 keeps the probe's
+# existing out/m2 location and its retry/mirror policy applies here too.
+PUBLISHED_M2=$out/m2
+# shellcheck source=../samples/published.sh
+. "$root/samples/published.sh"
 
 stream_version=${SCREENSTREAM_VERSION:-0.2.0}
 if ! stream=$(fetch_aar io.github.mbanucu screenstream "$stream_version"); then

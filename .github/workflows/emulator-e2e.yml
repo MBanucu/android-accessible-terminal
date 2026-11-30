@@ -50,6 +50,17 @@ jobs:
           ( cd third_party/termux-apkbuild && sha256sum -c SHA256SUMS )
           third_party/termux-apkbuild/bin/apkbuild version
 
+      # The fetched artifacts are immutable for the pinned versions, and a
+      # shared CI egress IP gets 429 from Maven Central often enough that
+      # paying for them on every run is the flake. A cold cache still fetches
+      # and sha1-verifies; a warm one starts the build with the checked jars.
+      # Only samples/out/m2 is cached: the AVD and the built APKs are not.
+      - name: Cache the published sample artifacts
+        uses: actions/cache@v4
+        with:
+          path: samples/out/m2
+          key: sample-m2-termux-run-command-0.1.0-termux-result-0.1.0-${{ hashFiles('samples/build.sh', 'samples/published.sh') }}
+
       # The runner image ships the SDK; install the platform and build tools the
       # Gradle-free sample build compiles against so this job cannot drift with
       # the image.

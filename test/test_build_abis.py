@@ -89,6 +89,8 @@ def make_tree(directory: str, app: str = "native-terminal",
     root = Path(directory)
     (root / "samples").mkdir(parents=True)
     shutil.copy2(BUILD, root / "samples" / "build.sh")
+    shutil.copy2(BUILD.parent / "published.sh",
+                 root / "samples" / "published.sh")
     write_executable(root / "third_party" / "termux-apkbuild" / "bin" / "apkbuild",
                      FAKE_TOOL)
     write_executable(root / "clang", FAKE_CC)

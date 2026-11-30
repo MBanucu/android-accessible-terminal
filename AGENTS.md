@@ -36,5 +36,4 @@ missing something, fix the wrapper.
 ## Commits
 
 Conventional Commits, one change per commit. Author and committer
-`MBanucu <michael.banucu@googlemail.com>`; the last line of every commit is
-`Co-Authored-By: Codebuff <noreply@codebuff.com>`.
+`MBanucu <michael.banucu@googlemail.com>`.

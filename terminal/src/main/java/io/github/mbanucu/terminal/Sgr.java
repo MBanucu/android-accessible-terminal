@@ -118,7 +118,8 @@ final class Sgr {
         return bits;
     }
 
-    private void reset() {
+    /** Back to the defaults: every attribute off, foreground and background 0. */
+    void reset() {
         foreground = 0;
         background = 0;
         bold = false;

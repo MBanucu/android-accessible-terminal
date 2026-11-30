@@ -87,6 +87,7 @@ public final class TerminalView extends View {
 
     private final Screen screen = new Screen(80, 24);
     private final Viewport viewport = new Viewport(screen);
+    private final TerminalLog log = new TerminalLog(screen, viewport);
     private final Selection selection = new Selection(screen, viewport);
     private final SpannableStringBuilder input = new SpannableStringBuilder();
     private final TerminalAccessibility accessibility =
@@ -238,6 +239,100 @@ public final class TerminalView extends View {
         accessibility.setAnnounceOutput(announceOutput);
     }
 
+    // --- read-only log pane ----------------------------------------------------
+
+    /**
+     * Makes the view a log pane: no IME, no prompt node, no keys or paste.
+     *
+     * <p>Touch scroll and fling, long-press selection, the handles and copy keep
+     * working. The caret and the shell's prompt line are not drawn; the grid is
+     * filled by {@link #appendLine(CharSequence)} or {@link #feed(String)}.
+     */
+    public void setReadOnly(boolean readOnly) {
+        if (log.isReadOnly() == readOnly) {
+            return;
+        }
+        log.setReadOnly(readOnly);
+        if (readOnly) {
+            input.clear();
+            removeCallbacks(blinker);
+            blinking = false;
+            blinkOn = true;
+            setFocusable(false);
+            setFocusableInTouchMode(false);
+            clearFocus();
+            InputMethodManager imm = getContext().getSystemService(
+                    InputMethodManager.class);
+            if (imm != null && getWindowToken() != null) {
+                imm.hideSoftInputFromWindow(getWindowToken(), 0);
+            }
+        } else {
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+            startBlinking();
+        }
+        invalidate();
+        accessibility.contentChanged();
+    }
+
+    public boolean isReadOnly() {
+        return log.isReadOnly();
+    }
+
+    /**
+     * Appends text exactly as given, with a bare {@code \n} turned into CR LF.
+     *
+     * <p>The escapes are the ones {@link #feed(String)} applies, so an ANSI
+     * coloured log stays coloured and plain text stays plain. Use
+     * {@link #appendLine(CharSequence)} for one line from a log.
+     */
+    public void append(CharSequence text) {
+        feed(TerminalLog.normalize(text));
+    }
+
+    /**
+     * Appends one line: the text, normalised, then CR LF unless it already ends
+     * in a line break. This is the method a log pane usually calls.
+     */
+    public void appendLine(CharSequence line) {
+        feed(TerminalLog.lineText(line));
+    }
+
+    /** Default true: at the bottom, new output keeps the newest row in view. */
+    public void setFollowOutput(boolean followOutput) {
+        log.setFollowOutput(followOutput);
+    }
+
+    /** True while new output is keeping the bottom in view. */
+    public boolean isFollowingOutput() {
+        return log.isFollowingOutput();
+    }
+
+    /** Returns to the live output and resumes following new lines. */
+    public void scrollToBottom() {
+        log.scrollToBottom();
+        invalidate();
+        accessibility.contentChanged();
+    }
+
+    /** Drops the grid, the history and the typed line. */
+    public void clear() {
+        log.clear();
+        input.clear();
+        selection.clear();
+        accessibility.resetRows();
+        invalidate();
+        accessibility.contentChanged();
+    }
+
+    /** Bounds the scrollback rows kept above the grid; the newest are kept. */
+    public void setHistoryLimit(int lines) {
+        log.setHistoryLimit(lines);
+        selection.clamp();
+        invalidate();
+        accessibility.contentChanged();
+    }
+
     // --- screen ----------------------------------------------------------------
 
     /** Appends output: escapes that place text are applied, text is drawn into the grid. */
@@ -246,19 +341,15 @@ public final class TerminalView extends View {
             return;
         }
         boolean wasAlternate = screen.isAlternate();
-        int before = screen.historyRows();
-        screen.feed(chunk);
+        log.feed(chunk);
         if (screen.isAlternate() != wasAlternate) {
             // The primary screen's rows are not the program's; a range on one
             // cannot name cells on the other.
             selection.clear();
         }
-        // A view scrolled back keeps its place while output grows the log; at
-        // the bottom it follows, and a full-screen program returns it.
-        viewport.followOutput(screen.historyRows() - before);
-        viewport.clamp();
         // A full scrollback drops old rows, and those rows shift the numbering
-        // the selection uses.
+        // the selection uses. The viewport already followed (or held) its place
+        // in TerminalLog.feed.
         selection.clamp();
         invalidate();
         startBlinking();
@@ -275,7 +366,7 @@ public final class TerminalView extends View {
      * typed text; the shell's own paste bracket has nothing to wrap yet.
      */
     public void paste(String text) {
-        if (text == null || text.isEmpty()) {
+        if (!log.acceptsInput() || text == null || text.isEmpty()) {
             return;
         }
         if (forwardsRawInput()) {
@@ -288,6 +379,9 @@ public final class TerminalView extends View {
 
     /** Reads the clipboard and pastes it; true when there was text to paste. */
     boolean pasteFromClipboard() {
+        if (!log.acceptsInput()) {
+            return false;
+        }
         ClipboardManager clipboard = clipboard();
         if (clipboard == null || !clipboard.hasPrimaryClip()) {
             return false;
@@ -474,8 +568,7 @@ public final class TerminalView extends View {
             // At the bottom the view follows the new bottom; scrolled back, the
             // offset moves with those rows so the reader keeps the same content.
             int dropped = screen.resize(cols, rows);
-            viewport.followOutput(dropped);
-            viewport.clamp();
+            log.afterOutput(dropped);
             selection.clamp();
             accessibility.resetRows();
             if (sizeListener != null) {
@@ -551,6 +644,11 @@ public final class TerminalView extends View {
         drawSelectionHandles(canvas);
         paint.setTypeface(typeface);
         paint.setColor(TEXT_COLOR);
+        // A log pane has no cursor to place and no line being typed: the
+        // selection is the only thing drawn over the grid.
+        if (log.isReadOnly()) {
+            return;
+        }
         // A full-screen program leaves the caret to the terminal: it says whether
         // to show one with DEC mode 25, and the view draws it where the program
         // put the cursor. Nothing else is added on that screen - the program owns
@@ -678,9 +776,9 @@ public final class TerminalView extends View {
         return screen.isAlternate() && screen.cursorVisible() && screen.cursorBlink();
     }
 
-    /** Starts the blink timer; a no-op while it is already running. */
+    /** Starts the blink timer; a no-op while it is already running or read-only. */
     private void startBlinking() {
-        if (blinking || !blinkWanted()) {
+        if (log.isReadOnly() || blinking || !blinkWanted()) {
             return;
         }
         blinking = true;
@@ -700,7 +798,7 @@ public final class TerminalView extends View {
 
     @Override
     public boolean onCheckIsTextEditor() {
-        return true;
+        return log.isTextEditor();
     }
 
     /**
@@ -710,6 +808,9 @@ public final class TerminalView extends View {
      */
     @Override
     public InputConnection onCreateInputConnection(EditorInfo out) {
+        if (!log.isTextEditor()) {
+            return null;
+        }
         out.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         out.imeOptions = EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_FULLSCREEN;
@@ -723,6 +824,11 @@ public final class TerminalView extends View {
 
             @Override
             public boolean commitText(CharSequence text, int newCursorPosition) {
+                if (!log.acceptsInput()) {
+                    // A connection handed out before setReadOnly(true) is stale;
+                    // it must not write the line the pane no longer shows.
+                    return true;
+                }
                 if (forwardsRawInput()) {
                     rawInput.onInput(text.toString());
                     return true;
@@ -741,6 +847,9 @@ public final class TerminalView extends View {
 
             @Override
             public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+                if (!log.acceptsInput()) {
+                    return true;
+                }
                 if (forwardsRawInput()) {
                     for (int i = 0; i < beforeLength; i++) {
                         rawInput.onInput("\u007f");
@@ -791,6 +900,9 @@ public final class TerminalView extends View {
     }
 
     private boolean handleKey(KeyEvent event) {
+        if (!log.acceptsInput()) {
+            return false;
+        }
         boolean raw = forwardsRawInput();
         switch (event.getKeyCode()) {
             case KeyEvent.KEYCODE_ENTER:
@@ -896,14 +1008,14 @@ public final class TerminalView extends View {
      * screen.
      */
     boolean forwardsRawInput() {
-        return rawInput != null && screen.isAlternate();
+        return log.acceptsInput() && rawInput != null && screen.isAlternate();
     }
 
     @Override
     protected void onFocusChanged(boolean gainFocus, int direction, Rect previouslyFocused) {
         super.onFocusChanged(gainFocus, direction, previouslyFocused);
         reportFocus(gainFocus);
-        if (!gainFocus) {
+        if (!gainFocus || log.isReadOnly()) {
             return;
         }
         InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
@@ -1054,7 +1166,7 @@ public final class TerminalView extends View {
         if (mousePressSent) {
             sendMouse(MouseEncoder.RELEASE, mouseButton, col, row, event);
         }
-        if (!mouseDragged) {
+        if (!mouseDragged && log.acceptsInput()) {
             accessibility.focusForTyping();
         }
         mousePressSent = false;
@@ -1235,7 +1347,7 @@ public final class TerminalView extends View {
                 }
                 int lines = (int) (touchRemainder / cellHeight);
                 if (lines != 0) {
-                    viewport.scrollBy(lines);
+                    log.scrollBy(lines);
                     touchRemainder -= lines * cellHeight;
                     invalidate();
                 }
@@ -1270,7 +1382,9 @@ public final class TerminalView extends View {
                         return true;
                     }
                     clearSelection();
-                    accessibility.focusForTyping();
+                    if (log.acceptsInput()) {
+                        accessibility.focusForTyping();
+                    }
                     return true;
                 }
                 touchVelocity.addMovement(event);
@@ -1281,7 +1395,9 @@ public final class TerminalView extends View {
                     fling((int) touchVelocity.getYVelocity());
                 } else {
                     clearSelection();
-                    accessibility.focusForTyping();
+                    if (log.acceptsInput()) {
+                        accessibility.focusForTyping();
+                    }
                 }
                 recycleVelocity();
                 return true;
@@ -1342,10 +1458,10 @@ public final class TerminalView extends View {
         if (y < edge && viewport.offset() < viewport.maxOffset()) {
             // Held at the top: pull an older history row in and keep the handle
             // on the edge, so a drag can walk back through the scrollback.
-            viewport.scrollBy(1);
+            log.scrollBy(1);
             row = 0;
         } else if (y > getHeight() - edge && viewport.offset() > 0) {
-            viewport.scrollBy(-1);
+            log.scrollBy(-1);
             row = screen.rows() - 1;
         } else {
             row = rowAt(y);
@@ -1388,11 +1504,14 @@ public final class TerminalView extends View {
             flinger.forceFinished(true);
             return;
         }
-        viewport.scrollTo(Math.round((float) flinger.getCurrY() / cellHeight));
+        log.scrollTo(Math.round((float) flinger.getCurrY() / cellHeight));
         postInvalidateOnAnimation();
     }
 
     void submit() {
+        if (!log.acceptsInput()) {
+            return;
+        }
         String line = input.toString();
         input.clear();
         inputChanged();
@@ -1403,8 +1522,11 @@ public final class TerminalView extends View {
     }
 
     void inputChanged() {
+        if (!log.acceptsInput()) {
+            return;
+        }
         // Typing is for the live prompt, so it brings a scrolled-back view home.
-        viewport.scrollToBottom();
+        log.scrollToBottom();
         invalidate();
         accessibility.textChanged();
     }
@@ -1451,7 +1573,7 @@ public final class TerminalView extends View {
 
     /** Hands text to the running program, if one owns the screen. */
     void programInput(String text) {
-        if (rawInput != null) {
+        if (log.acceptsInput() && rawInput != null) {
             rawInput.onInput(text);
         }
     }

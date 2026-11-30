@@ -14,7 +14,7 @@ import java.util.List;
 final class Scrollback {
 
     private final List<HistoryRow> rows = new ArrayList<>();
-    private final int limit;
+    private int limit;
     /**
      * Rows ever removed from the front, oldest first. A selection names a row by
      * an absolute buffer position, so a trim has to move the numbering with it;
@@ -24,6 +24,15 @@ final class Scrollback {
 
     Scrollback(int limit) {
         this.limit = Math.max(0, limit);
+    }
+
+    /** Changes the cap, dropping the oldest rows when the new cap is smaller. */
+    void setLimit(int limit) {
+        this.limit = Math.max(0, limit);
+        while (rows.size() > this.limit) {
+            rows.remove(0);
+            dropped++;
+        }
     }
 
     void add(HistoryRow row) {

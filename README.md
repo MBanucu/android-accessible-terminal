@@ -365,6 +365,35 @@ line, because the view owns that line and submits it later. The prompt node's
 `ACTION_PASTE` and the IME's paste action read the clipboard through the same
 method.
 
+### Read-only log panes
+
+A view that only shows output can skip the editor half entirely. `setReadOnly(true)`
+removes the `InputConnection`, the caret and the prompt, so no keyboard can open;
+touch scrolling, a fling, long-press selection, the handles and copy keep working.
+`appendLine` is the method a log calls, and `append` takes text that may already
+hold several lines:
+
+```java
+TerminalView log = new TerminalView(context);
+log.setReadOnly(true);
+log.setHistoryLimit(5000);            // rows kept above the grid
+log.appendLine("12:00:01 started");   // bare \n is normalised, not staircased
+log.append("12:00:02 ready\n");       // ANSI colour is parsed as feed() parses it
+log.clear();
+```
+
+New output follows the bottom by default. A touch scroll pauses following so the
+row being read stays put, and `scrollToBottom()` (or `setFollowOutput(true)`)
+returns to the live end and resumes; `isFollowingOutput()` says which it is. The
+view reuses the same `Viewport` offset as the editor, so there is no second scroll
+position to keep in step. `appendLine` and `append` run through the same parser as
+`feed`, which is why an escape sequence in a log colours its line instead of
+appearing as text, and why a bare `\n` gets the carriage return a terminal needs.
+
+In the accessibility tree a read-only pane has the row nodes and the selection
+and copy actions but no editable prompt node; `ACTION_SET_TEXT` is refused rather
+than applied. Read-only log panes first ship in **0.3.0**.
+
 ## What is here
 
 | type | role |
@@ -376,6 +405,7 @@ method.
 | `CellAttributes` | the per-cell SGR bits the view draws differently: underline, reverse, dim, italic, strikethrough, hidden. Package-private |
 | `Width` | the display width of a character in cells: 2 for CJK/fullwidth, 1 otherwise. Package-private |
 | `Viewport` | the window over the history and the live grid: scroll offset, clamping, follow-at-bottom. Package-private |
+| `TerminalLog` | the read-only pane's model: append and line normalisation, history limit, follow-or-hold state. Package-private |
 | `Selection` | an inclusive cell range over the primary buffer or alternate screen, its word/line start, its clamped ends, the text it copies with hard breaks kept and wrapped rows joined, and the spoken name of the range. Package-private |
 | `KeyEncoder` | the bytes a hardware key sends, normal or application-cursor mode. Package-private |
 | `MouseEncoder` | the bytes a mouse press, release, motion or wheel sends in tracking modes 1000/1002/1003 and encodings 1006/1015. Package-private |
@@ -408,7 +438,9 @@ with no sink the screen stays quiet.
 - one editable node (class `android.widget.EditText`, `isEditable`, `ACTION_SET_TEXT`,
   `ACTION_PASTE`, `ACTION_FOCUS`) that also accepts the IME's `InputConnection`;
   `ACTION_PASTE` reads the clipboard and sends it through `paste(text)`, so a
-  program that enabled 2004 gets the wrapped form;
+  program that enabled 2004 gets the wrapped form; a read-only view publishes no
+  such node, and refuses `ACTION_SET_TEXT` if a stale one is asked, while its rows,
+  selection actions and copy announcements are unchanged;
 - `ACTION_SET_TEXT` text ending in a newline submits the line, because a service has
   no other way to press Enter on a view that is not an `EditText`;
 - `TYPE_WINDOW_CONTENT_CHANGED` per feed, and `TYPE_ANNOUNCEMENT` coalesced to at most
@@ -422,11 +454,12 @@ with no sink the screen stays quiet.
 `bash terminal/test.sh` compiles the grid, its history rows and colour tables,
 and the viewport with `src/test`, then runs them on the JVM. It discovers the
 sources and every `*Test.java` instead of naming them, and needs no device, no
-Gradle, no Android SDK and no test framework — only a `javac`. Nineteen suites
-(545 checks) cover cursor addressing, erases, insert/delete, scroll regions,
-scrollback, selection and its copy payload, SGR colour and attributes, the
-caret, wide characters, combining marks and emoji cells, key encoding, mouse
-encoding, paste wrapping, input modes and query replies.
+Gradle, no Android SDK and no test framework — only a `javac`. Twenty suites
+(667 checks) cover cursor addressing, erases, insert/delete, scroll regions,
+scrollback, the read-only log pane's line normalisation and follow state,
+selection and its copy payload, SGR colour and attributes, the caret, wide
+characters, combining marks and emoji cells, key encoding, mouse encoding,
+paste wrapping, input modes and query replies.
 
 `TerminalView` and `TerminalAccessibility` import `android.*` and need
 `android.jar`; the view is covered on a device by the sample suite.

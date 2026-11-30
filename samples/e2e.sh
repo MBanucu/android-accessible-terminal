@@ -1832,7 +1832,7 @@ test_selection_and_copy() {
         sleep 0.5
     done
     say "  selection diagnostic: IME state before launch: $(device shell dumpsys input_method 2>/dev/null | grep -a 'mInputShown=' | head -1 | tr -d '\r')"
-    launch --ez selection true --ez noIme true
+    launch --ez selection true --ez noIme true --ez imeAfterDraw true
     if ! await "selection:drawn" 20; then
         bad "selection: the demo never drew"
         return
@@ -2099,6 +2099,10 @@ test_selection_and_copy() {
         bad "selection: copy after the resize produced no answer"
     fi
 }
+
+    # DIAGNOSTIC for #40: keep this check's evidence in the run artifact.
+    say "  selection diagnostic: grids in this check: $(device shell "grep -a '^### grid:' '$FILES/evidence.txt'" 2>/dev/null | tr '\n' ' ')"
+    device shell "grep -a '^### grid:\|diag:ime-after-draw\|selection:drawn' '$FILES/evidence.txt'" 2>/dev/null > "${EMULATOR_OUT:-out/emulator}/selection-diagnostic.txt"
 
 # --- typing under load ---------------------------------------------------------
 

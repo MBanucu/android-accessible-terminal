@@ -1829,7 +1829,35 @@ test_selection_and_copy() {
     local hist_text filler_col hist_x hist_y
     local target_col target_x target_y reply mark state_line selected_b64 clipboard_b64
     local selected clipboard expected scroll before
-    tree=$(dump e2e-selection)
+    # The first read is a tree read like the post-resize one: the launch can
+    # still be settling when the demo is drawn, and the service can answer with
+    # the tree from before it or with no window at all. Wait for all three rows
+    # in one dump, but still fail when they never appear - a grid that lost the
+    # demo rows cannot be waited back into existence.
+    if ! await_dump_rows e2e-selection 8 \
+            'COPY-ONE first second' 'COPY-TWO third fourth' 'SELECTION-BOTTOM end'; then
+        bad "selection: the demo rows or the grid are missing"
+        say "  selection: the rows were in none of $ROW_DUMPS dump(s) over ${ROW_SECONDS}s; missing '$ROW_MISSING'"
+        row_count=$(dump_app_row_texts "$ROW_LAST" | wc -l | tr -d ' ')
+        say "  selection: the last tree has $row_count app row(s)"
+        if [ -z "$ROW_LAST" ]; then
+            say "  selection: the probe returned no tree at all (the dump call failed)"
+        else
+            say "  selection: windows=$(printf '%s\n' "$ROW_LAST" \
+                | sed -n 's/^windows=//p' | head -1) active_root=$(app_tree "$ROW_LAST" \
+                | sed -n '1s/^-- active root //p')"
+            dump_app_row_texts "$ROW_LAST" | grep -aF 'SELECTION-HISTORY-' | head -3 \
+                | sed 's/^/    text=/'
+            dump_app_row_texts "$ROW_LAST" | grep -aF 'SELECTION-HISTORY-' | tail -3 \
+                | sed 's/^/    text=/'
+        fi
+        say "  selection: the newest grid was $(last_grid)"
+        return
+    fi
+    tree=$ROW_TREE
+    if [ "$ROW_DUMPS" -gt 1 ]; then
+        say "  selection: the rows were absent from dump 1 and present in dump $ROW_DUMPS (${ROW_SECONDS}s); the tree lagged the launch"
+    fi
     line=$(app_tree "$tree" | grep -aF 'bounds=' \
         | grep -aF 'COPY-ONE first second' | head -1)
     bounds=$(printf '%s\n' "$line" | sed -n \

@@ -29,24 +29,30 @@ dump_app_row_texts() { # dump
     dump_row_texts "$(app_tree "$1")"
 }
 
-# Waits for a dump whose app tree shows `wanted`, for at most `tries` reads. A
-# resize makes the service re-walk the view, and for a moment it can answer
-# with the tree from before it or with no window at all; a row that is still on
-# the screen must not be reported missing because the first read landed in that
-# gap.
+# Waits for one dump whose app tree shows every `wanted` row, for at most
+# `tries` reads. A resize makes the service re-walk the view, and for a moment
+# it can answer with the tree from before it or with no window at all; a row
+# that is still on the screen must not be reported missing because the read
+# landed in that gap. All the rows have to come from the same dump: a check
+# that takes its coordinates from rows read in different frames would press the
+# wrong cell if the tree changed between them.
 #
-# The wait is bounded and the caller still fails when the row never appears:
-# this is for a tree that lags, not for a row that is gone.
+# The wait is bounded and the caller still fails when a row never appears: this
+# is for a tree that lags, not for a row that is gone.
 #
 # Sets ROW_TREE (the matching tree, else the last one), ROW_DUMPS (how many
-# reads), ROW_FIRST, ROW_LAST and ROW_SECONDS. Returns 1 when none matched.
-await_dump_row() { # name wanted [tries]
-    local name=$1 wanted=$2 tries=${3:-8} started i
+# reads), ROW_FIRST, ROW_LAST, ROW_SECONDS and ROW_MISSING (the first wanted
+# row the last tree did not show). Returns 1 unless every row was found.
+await_dump_rows() { # name tries wanted...
+    local name=$1 tries=$2 wanted rows started i found
+    shift 2
     started=$SECONDS
     ROW_DUMPS=0
     ROW_FIRST=""
     ROW_LAST=""
     ROW_TREE=""
+    ROW_MISSING=""
+    [ "$#" -gt 0 ] || return 1
     for ((i = 1; i <= tries; i++)); do
         ROW_TREE=$(dump "$name")
         ROW_DUMPS=$i
@@ -54,12 +60,27 @@ await_dump_row() { # name wanted [tries]
         ROW_LAST=$ROW_TREE
         # A row is a node in the app's own tree, not the same words in another
         # window and not the event log's copy of them.
-        if dump_app_row_texts "$ROW_TREE" | grep -aF -- "$wanted" >/dev/null; then
+        rows=$(dump_app_row_texts "$ROW_TREE")
+        found=1
+        for wanted in "$@"; do
+            if ! printf '%s\n' "$rows" | grep -aF -- "$wanted" >/dev/null; then
+                ROW_MISSING=$wanted
+                found=0
+                break
+            fi
+        done
+        if [ "$found" -eq 1 ]; then
             ROW_SECONDS=$((SECONDS - started))
+            ROW_MISSING=""
             return 0
         fi
         [ "$i" -lt "$tries" ] && sleep "${ROW_WAIT_STEP:-0.5}"
     done
     ROW_SECONDS=$((SECONDS - started))
     return 1
+}
+
+# The single-row form used by the post-resize check.
+await_dump_row() { # name wanted [tries]
+    await_dump_rows "$1" "${3:-8}" "$2"
 }

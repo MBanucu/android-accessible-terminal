@@ -224,25 +224,31 @@ public final class MainActivity extends Activity {
             ui.postDelayed(this::hideIme, 1200);
             if (getIntent() != null && getIntent().getBooleanExtra("imeAfterDraw", false)) {
                 // DIAGNOSTIC for #40, scratch branch only: put an IME up just
-                // after the demo has drawn, so the window can shrink under the
-                // rows the first read is looking for.
+                // after the demo has drawn, so the window/insets can shrink
+                // under the rows the first read is looking for. The anchor is
+                // a real editor, because a plain View is not served by the IME;
+                // it is 1x1 and transparent so it only exists to hold focus.
                 ui.postDelayed(() -> {
-                    terminal.setFocusable(true);
-                    terminal.setFocusableInTouchMode(true);
-                    terminal.requestFocus();
+                    android.widget.EditText anchor = new android.widget.EditText(this);
+                    anchor.setAlpha(0f);
+                    anchor.setLayoutParams(new LinearLayout.LayoutParams(1, 1));
+                    anchor.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NONE);
+                    root.addView(anchor);
+                    anchor.requestFocus();
                     InputMethodManager imm = (InputMethodManager)
                             getSystemService(INPUT_METHOD_SERVICE);
                     if (imm != null) {
+                        imm.showSoftInput(anchor, InputMethodManager.SHOW_IMPLICIT);
                         imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
                     }
-                    writeEvidence("diag:ime-after-draw focus=" + terminal.hasFocus());
+                    writeEvidence("diag:ime-after-draw focus=" + anchor.hasFocus());
                     ui.postDelayed(() -> {
                         InputMethodManager again = (InputMethodManager)
                                 getSystemService(INPUT_METHOD_SERVICE);
                         writeEvidence("diag:ime-at-read active="
-                                + (again != null && again.isActive(terminal)));
-                    }, 200);
-                }, 900);
+                                + (again != null && again.isActive(anchor)));
+                    }, 400);
+                }, 1400);
             }
         } else {
             // A terminal is the thing with the cursor: focused, so the IME and

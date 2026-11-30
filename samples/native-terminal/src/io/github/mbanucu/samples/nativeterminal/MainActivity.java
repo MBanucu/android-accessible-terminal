@@ -106,13 +106,46 @@ public final class MainActivity extends Activity {
     private final StringBuilder pendingEvidence = new StringBuilder();
     private int evidenceRetries;
 
+    /**
+     * Extras for pages that draw once and do not redraw when the grid changes.
+     *
+     * <p>These are measured, not typed into. With the IME out of the way the
+     * view's grid is the display's, not a function of whether the keyboard
+     * happened to dock, float or not appear at all. That matters after #42:
+     * shrinking keeps the newest rows and moves the ones above into history, so
+     * a keyboard opening after the page drew would move the fixed rows their
+     * checks read - the colour band, the cursor demo's absolute addresses, the
+     * entry page's top rows. Every other launch (the shell, the interactive
+     * TUIs and the Termux sessions) is typed into and keeps the IME.
+     *
+     * <p>An explicit {@code --ez noIme true/false} still wins over this default,
+     * which is how the shell-based {@code rows} check asks for a fixed grid.
+     */
+    private static final String[] ONE_SHOT_PAGES = {
+            "gridProbe", "opencodeEntry", "recordEntry", "replayTermux", "replay",
+            "selection", "symbols", "modes", "colors", "cursor", "fake",
+    };
+
+    /** Whether {@code intent} launches a one-shot page from {@link #ONE_SHOT_PAGES}. */
+    private static boolean drawsOnce(Intent intent) {
+        if (intent == null) {
+            return false;
+        }
+        for (String page : ONE_SHOT_PAGES) {
+            if (intent.getBooleanExtra(page, false)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // A replay and a live entry page are measured, not typed into: with the
-        // IME out of the way the view's grid is the display's, not a function of
-        // whether the keyboard happened to dock, float or not appear at all.
-        boolean noIme = getIntent() != null && getIntent().getBooleanExtra("noIme", false);
+        // A page that draws once is resized by nothing, so its rows stay where
+        // the demo put them; the input pages default to the IME instead.
+        boolean noIme = getIntent() != null
+                && getIntent().getBooleanExtra("noIme", drawsOnce(getIntent()));
         IntentFilter resizes = new IntentFilter(ACTION_RESIZE);
         IntentFilter dumps = new IntentFilter(ACTION_DUMP);
         IntentFilter selections = new IntentFilter(ACTION_SELECTION);

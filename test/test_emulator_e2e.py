@@ -22,6 +22,7 @@ needs the AVD; these tests keep the fail-closed parts honest:
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -401,6 +402,47 @@ class SampleSourceTests(unittest.TestCase):
         self.assertIn("SOFT_INPUT_ADJUST_NOTHING", branch)
         self.assertNotIn("SOFT_INPUT_ADJUST_RESIZE", branch)
         self.assertIn("if (!noIme) {", text)
+
+    # Pages that draw once and cannot redraw when the grid changes. The IME
+    # must not resize any of them.
+    ONE_SHOT = {
+        "gridProbe", "opencodeEntry", "recordEntry", "replayTermux", "replay",
+        "selection", "symbols", "modes", "colors", "cursor", "fake",
+    }
+    # Pages that are typed into: the shell, the interactive TUIs and the Termux
+    # sessions. They keep the keyboard, which is why the default is per page.
+    INPUT_PAGES = {
+        "termux", "opencode", "tui", "echo", "background", "ptyFlags",
+        "ptyRaw", "tabs", "scroll", "edit", "graphemes", "typing",
+        "tuiTyping", "tuiTypingLoad", "width", "widthForeground",
+        "symbolsForeground", "opencodeForeground",
+    }
+
+    def test_one_shot_pages_default_to_no_ime(self):
+        # 46363304730 and 46364291868 failed on `colour`/`cursor` because those
+        # one-shot pages were shrunk by an IME after they drew: #42 keeps the
+        # newest rows, so the fixed rows the pixel band and the absolute-row
+        # cursor demo read had moved. The guard is the launch default, not a
+        # per-check flag, so the same class cannot come back through a new demo.
+        #
+        # Why the shrink itself is not asserted here: that is the JVM
+        # resize/viewport tests and the diag/42-ime-interactive scratch run's
+        # job. This is the device-free proof that the default exists and covers
+        # every one-shot page while leaving the typed-into pages alone.
+        text = self.SOURCE.read_text(encoding="utf-8")
+        self.assertIn('getBooleanExtra("noIme", drawsOnce(getIntent()))', text)
+        start = text.index("private static final String[] ONE_SHOT_PAGES")
+        block = text[start:text.index("};", start)]
+        listed = set(re.findall(r'"([A-Za-z]+)"', block))
+        self.assertEqual(self.ONE_SHOT, listed)
+        self.assertFalse(self.INPUT_PAGES & listed)
+        # No one-shot check may opt back into the IME per launch, and the only
+        # explicit flag left is the shell-based `rows` check, which is an input
+        # page asking for a fixed grid.
+        suite = (ROOT / "samples" / "e2e.sh").read_text(encoding="utf-8")
+        explicit = [line.strip() for line in suite.splitlines()
+                    if "--ez noIme" in line]
+        self.assertEqual(["launch --ez noIme true"], explicit)
 
     def test_a_touch_is_evidence_and_a_failed_copy_names_its_focus(self):
         # A long press and a tap leave the same nodes. A run that selected

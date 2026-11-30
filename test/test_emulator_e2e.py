@@ -390,11 +390,17 @@ class SampleSourceTests(unittest.TestCase):
         # animation on a slow device, and the selection check's touch landed on
         # the keyboard instead of the row it measured.
         text = self.SOURCE.read_text(encoding="utf-8")
-        block = text[text.index("boolean noIme"):text.index("probeForeignPrograms()", text.index("boolean noIme"))]
+        block = text[text.index("if (noIme) {"):text.index("\n        probeForeignPrograms();")]
         branch = block[:block.index("} else {")]
         self.assertNotIn("terminal.requestFocus()", branch)
         self.assertIn("terminal.requestFocus()", block)
         self.assertIn("SOFT_INPUT_STATE_ALWAYS_HIDDEN", branch)
+        # An IME restored over the launch must not resize this page: the
+        # window keeps its size and the inset listener does not pad for a
+        # keyboard either.
+        self.assertIn("SOFT_INPUT_ADJUST_NOTHING", branch)
+        self.assertNotIn("SOFT_INPUT_ADJUST_RESIZE", branch)
+        self.assertIn("if (!noIme) {", text)
 
     def test_a_touch_is_evidence_and_a_failed_copy_names_its_focus(self):
         # A long press and a tap leave the same nodes. A run that selected

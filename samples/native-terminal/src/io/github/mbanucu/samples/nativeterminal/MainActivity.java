@@ -109,6 +109,10 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // A replay and a live entry page are measured, not typed into: with the
+        // IME out of the way the view's grid is the display's, not a function of
+        // whether the keyboard happened to dock, float or not appear at all.
+        boolean noIme = getIntent() != null && getIntent().getBooleanExtra("noIme", false);
         IntentFilter resizes = new IntentFilter(ACTION_RESIZE);
         IntentFilter dumps = new IntentFilter(ACTION_DUMP);
         IntentFilter selections = new IntentFilter(ACTION_SELECTION);
@@ -143,9 +147,15 @@ public final class MainActivity extends Activity {
             int bottom = pad;
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 // The larger of the two: the keyboard covers the navigation bar.
-                android.graphics.Insets bars = insets.getInsets(
-                        android.view.WindowInsets.Type.systemBars()
-                                | android.view.WindowInsets.Type.ime());
+                // A noIme page leaves the IME type out: padding by its inset
+                // shrinks the terminal exactly like the window resize that page
+                // asks not to happen, and an IME restored by the app in front
+                // (Termux restores its keyboard over a launch) did that here.
+                int types = android.view.WindowInsets.Type.systemBars();
+                if (!noIme) {
+                    types |= android.view.WindowInsets.Type.ime();
+                }
+                android.graphics.Insets bars = insets.getInsets(types);
                 left += bars.left;
                 top += bars.top;
                 right += bars.right;
@@ -202,10 +212,6 @@ public final class MainActivity extends Activity {
         // redraws to the rows that are actually visible.
         terminal.setSizeListener(this::onGridResized);
 
-        // A replay and a live entry page are measured, not typed into: with the
-        // IME out of the way the view's grid is the display's, not a function of
-        // whether the keyboard happened to dock, float or not appear at all.
-        boolean noIme = getIntent() != null && getIntent().getBooleanExtra("noIme", false);
         if (noIme) {
             // No requestFocus below: that is what asks the IME up, and hiding
             // it afterwards is a race a slow device loses. The first post-merge
@@ -215,11 +221,23 @@ public final class MainActivity extends Activity {
             // long press to the keyboard instead of the terminal. State always
             // hidden keeps the window from asking, and no focus keeps the
             // focus path from asking.
+            //
+            // ADJUST_NOTHING, not ADJUST_RESIZE: an IME restored by the app
+            // that was foreground before this one (Termux restores its keyboard
+            // over the launch) still shrinks a window that asks to resize, even
+            // though this window never requested focus and is asking to hide
+            // it. That is only half the shrink: the inset listener above pads
+            // for the IME as well, so it leaves the IME inset out for this
+            // page. An 81-row grid became 48 rows and the TerminalView kept
+            // only those top rows, so the newest rows - the demo - were gone
+            // before the selection check could read them. This page is a
+            // display, not an input: a keyboard that is not ours must not
+            // change its grid.
             terminal.setFocusable(false);
             terminal.setFocusableInTouchMode(false);
             getWindow().setSoftInputMode(
                     android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
-                            | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+                            | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
             ui.postDelayed(this::hideIme, 400);
             ui.postDelayed(this::hideIme, 1200);
         } else {

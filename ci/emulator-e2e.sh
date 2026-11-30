@@ -724,11 +724,12 @@ finish() {
         # asked the framework to treat its input.
         adb -s "$SERIAL" shell "cat /sdcard/Android/data/$PROBE/files/status.txt 2>/dev/null" \
             > "$OUT/probe-status.txt" 2>&1 || true
-        # The dump the touch check took, with every window and its focused flag:
-        # a gesture goes to the focused window, so this is what says whether the
-        # finger reached the app or another window was in front of it.
+        # The dumps the selection check took, with every window and its focused
+        # flag: a gesture goes to the focused window, and the resized dump is
+        # what says whether a row the app still had was missing from the tree
+        # after the window shrank.
         local dump
-        for dump in e2e-selection tree; do
+        for dump in e2e-selection e2e-selection-scrolled e2e-selection-resized tree; do
             adb -s "$SERIAL" shell \
                 "cat /sdcard/Android/data/$PROBE/files/$dump.txt 2>/dev/null" \
                 > "$OUT/probe-$dump.txt" 2>&1 || true

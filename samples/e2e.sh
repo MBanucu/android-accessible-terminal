@@ -922,6 +922,10 @@ await_screen() {
     return 1
 }
 
+# The row helpers are their own file so the deviceless tests can source them
+# without an adb device; see test/test_e2e_rows.py.
+source "$here/e2e-rows.sh"
+
 dump() {
     # The provider answers in the call and still writes the named file, so one
     # adb round trip is both the command and the read.
@@ -2030,7 +2034,22 @@ test_selection_and_copy() {
     if printf '%s\n' "$tree" | grep -aqF "$hist_text"; then
         ok "selection: the selected history row is still visible after the resize"
     else
-        bad "selection: the history row left the view when it shrank"
+        # A row that never appears is the bug this check is about, so the
+        # failure has to say what the tree did contain: a call that failed,
+        # a window with no rows, or rows that no longer include this one are
+        # three different causes and used to read the same.
+        bad "selection: the history row '$hist_text' left the view when it shrank"
+        row_count=$(dump_row_texts "$tree" | wc -l | tr -d ' ')
+        say "  selection: the resized tree has $row_count row(s); wanted '$hist_text'"
+        if [ -z "$tree" ]; then
+            say "  selection: the probe returned no tree at all (the dump call failed)"
+        else
+            say "  selection: windows=$(printf '%s\n' "$tree" \
+                | sed -n 's/^windows=//p' | head -1)"
+            dump_row_texts "$tree" | sed -n '/^SELECTION-HISTORY-/p' | head -6 \
+                | sed 's/^/    text=/'
+        fi
+        say "  selection: after the resize scroll=${scroll:-?} selected='$selected'"
     fi
 
     mark=$(evidence_bytes)

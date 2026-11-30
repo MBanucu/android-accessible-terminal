@@ -26,6 +26,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * A real shell in an app-owned pty, shown in a view an accessibility service can
@@ -487,11 +488,16 @@ public final class MainActivity extends Activity {
     /**
      * Starts a program in a pty this app owns and pumps it into the view.
      *
+     * <p>{@code onFirstOutput} runs on the UI thread once, with the first bytes
+     * the program printed: the shell has a reader and has shown it is alive,
+     * which is the moment a probe written into the pty can no longer sit in the
+     * input buffer.
+     *
      * <p>False when {@code forkpty} failed, so a caller can say why rather than
      * showing an empty screen.
      */
     private boolean startPty(String[] argv, String[] environment, String home,
-            int cols, int rows) {
+            int cols, int rows, Runnable onFirstOutput) {
         int[] pid = new int[1];
         int fd = Pty.start(argv, environment, home, cols, rows, pid);
         if (fd < 0) {
@@ -501,6 +507,7 @@ public final class MainActivity extends Activity {
         }
         master = fd;
         writeEvidence("pty:master-fd:" + fd + " pid:" + pid[0]);
+        AtomicBoolean first = new AtomicBoolean(true);
         Thread reader = new Thread(() -> {
             byte[] buffer = new byte[8192];
             int count;
@@ -510,10 +517,14 @@ public final class MainActivity extends Activity {
                 if (chunk.isEmpty()) {
                     break;
                 }
+                boolean ready = first.getAndSet(false);
                 ui.post(() -> {
                     transcript.append(chunk);
                     terminal.feed(chunk);
                     status.setText("pty open, " + transcript.length() + " chars");
+                    if (ready && onFirstOutput != null) {
+                        onFirstOutput.run();
+                    }
                 });
             }
             ui.post(() -> status.setText("pty closed"));
@@ -801,37 +812,53 @@ public final class MainActivity extends Activity {
                 "ENV=" + rc,
                 "PS1=$ ",
         };
-        if (!startPty(new String[] { "/system/bin/sh" }, environment, home, 80, 24)) {
+        if (!startPty(new String[] { "/system/bin/sh" }, environment, home, 80, 24,
+                this::startShellProbes)) {
             startFake();
             return;
         }
 
-        // Each line fits the 80 columns the pty is told it has. mksh's line
-        // editor does not wrap a long input: it repaints the row scrolled, with a
-        // `<` marker at the right margin, which leaves the command half missing
-        // and a stray `<` in the grid. The probes used to be one 160-character
-        // line, and every reader of that screen saw exactly that.
-        ui.postDelayed(() -> type("tty"), 700);
-        ui.postDelayed(() -> type("[ -t 0 ] && echo stdin-is-tty"), 900);
-        ui.postDelayed(() -> type("[ -t 1 ] && echo stdout-is-tty"), 1100);
-        ui.postDelayed(() -> type("echo size-now=$(stty size)"), 1300);
-        ui.postDelayed(() -> type("trap 'echo SIGWINCH-arrived; "
-                + "echo size-after=$(stty size)' WINCH"), 1500);
-        ui.postDelayed(() -> type("echo still-alive; stty size"), 3500);
-        // `--ez sizeProbes false` leaves the size questions to the caller: a
-        // service typing its own at the same moment interleaves on the pty, and
-        // a fixed number of timed probes runs out while a test is still resizing.
-        if (sizeProbes) {
-            for (int i = 0; i < 6; i++) {
-                ui.postDelayed(() -> type("echo size-now=$(stty size)"), 5000 + i * 3000L);
-            }
-        }
         // Snapshots, not only at events: the shell's answers to the probes above
         // arrive between them, and a log that only records events is a log the
         // tests cannot read the pty's state from.
         for (int i = 0; i < 8; i++) {
             ui.postDelayed(() -> writeEvidence("dump cursor=" + terminal.cursor()),
                     1500 + i * 3000L);
+        }
+    }
+
+    /**
+     * Types the shell probes, starting from the shell's own first output.
+     *
+     * <p>The first write used to be 700 ms after {@code forkpty}, a bet that a
+     * cold emulator's mksh would be at its prompt by then. When it was not, the
+     * four lines were written together and the shell echoed all of them before
+     * running any: the evidence held `stdin-is-tty` from the echo while
+     * {@code tty}'s answer was still one read away. The clock starts when the
+     * shell has printed something instead, and the gaps are the ones the probes
+     * always had.
+     */
+    private void startShellProbes() {
+        // Each line fits the 80 columns the pty is told it has. mksh's line
+        // editor does not wrap a long input: it repaints the row scrolled, with a
+        // `<` marker at the right margin, which leaves the command half missing
+        // and a stray `<` in the grid. The probes used to be one 160-character
+        // line, and every reader of that screen saw exactly that.
+        type("tty");
+        ui.postDelayed(() -> type("[ -t 0 ] && echo stdin-is-tty"), 200);
+        ui.postDelayed(() -> type("[ -t 1 ] && echo stdout-is-tty"), 400);
+        ui.postDelayed(() -> type("echo size-now=$(stty size)"), 600);
+        ui.postDelayed(() -> type("trap 'echo SIGWINCH-arrived; "
+                + "echo size-after=$(stty size)' WINCH"), 800);
+        ui.postDelayed(() -> type("echo still-alive; stty size"), 2800);
+        // `--ez sizeProbes false` leaves the size questions to the caller: a
+        // service typing its own at the same moment interleaves on the pty, and
+        // a fixed number of timed probes runs out while a test is still resizing.
+        if (sizeProbes) {
+            for (int i = 0; i < 6; i++) {
+                ui.postDelayed(() -> type("echo size-now=$(stty size)"),
+                        5000 + i * 3000L);
+            }
         }
     }
 

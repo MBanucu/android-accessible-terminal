@@ -124,6 +124,14 @@ public final class MainActivity extends Activity {
     private static final String[] ONE_SHOT_PAGES = {
             "gridProbe", "opencodeEntry", "recordEntry", "replayTermux", "replay",
             "selection", "symbols", "modes", "colors", "cursor", "fake",
+            // These print their rows once and their checks only read them.
+            // Each waits for a q, but the harness reads the grid and moves on:
+            // that q is not a prompt a visible keyboard has to be up for.
+            "tabs", "scroll", "edit", "graphemes", "ptyFlags",
+            // The box TUI redraws only when a key reaches its getch, and its
+            // check never sends one: the fills stay where the first draw put
+            // them, so the IME would only crop them.
+            "background",
     };
 
     /** Whether {@code intent} launches a one-shot page from {@link #ONE_SHOT_PAGES}. */

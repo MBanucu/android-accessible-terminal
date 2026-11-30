@@ -403,17 +403,20 @@ class SampleSourceTests(unittest.TestCase):
         self.assertNotIn("SOFT_INPUT_ADJUST_RESIZE", branch)
         self.assertIn("if (!noIme) {", text)
 
-    # Pages that draw once and cannot redraw when the grid changes. The IME
+    # Pages the checks only read what was drawn: printed once, or (background)
+    # redrawn only when a key arrives, which the check never sends. The IME
     # must not resize any of them.
     ONE_SHOT = {
         "gridProbe", "opencodeEntry", "recordEntry", "replayTermux", "replay",
         "selection", "symbols", "modes", "colors", "cursor", "fake",
+        "tabs", "scroll", "edit", "graphemes", "ptyFlags", "background",
     }
-    # Pages that are typed into: the shell, the interactive TUIs and the Termux
-    # sessions. They keep the keyboard, which is why the default is per page.
+    # Pages whose subject is typed input, so they keep the keyboard: the shell,
+    # the interactive TUIs and the Termux sessions. `ptyRaw` is here because
+    # its check types one byte and asserts it arrived; `ptyFlags` and the tty
+    # demos only read their rows, so they are one-shot.
     INPUT_PAGES = {
-        "termux", "opencode", "tui", "echo", "background", "ptyFlags",
-        "ptyRaw", "tabs", "scroll", "edit", "graphemes", "typing",
+        "termux", "opencode", "tui", "echo", "ptyRaw", "typing",
         "tuiTyping", "tuiTypingLoad", "width", "widthForeground",
         "symbolsForeground", "opencodeForeground",
     }
@@ -443,6 +446,17 @@ class SampleSourceTests(unittest.TestCase):
         explicit = [line.strip() for line in suite.splitlines()
                     if "--ez noIme" in line]
         self.assertEqual(["launch --ez noIme true"], explicit)
+        # Every page the suite launches has been classified. A new demo cannot
+        # slip in on the IME side without this failing until it is put in one
+        # of the two sets above.
+        launch_lines = [line for line in suite.splitlines()
+                        if line.strip().startswith("launch ")]
+        launched = set(re.findall(r"--ez\s+([A-Za-z][A-Za-z0-9]*)",
+                                  "\n".join(launch_lines)))
+        launched -= {"sizeProbes", "noIme"}
+        self.assertLessEqual(launched, self.ONE_SHOT | self.INPUT_PAGES,
+                             "unclassified launch: %s"
+                             % sorted(launched - self.ONE_SHOT - self.INPUT_PAGES))
 
     def test_a_touch_is_evidence_and_a_failed_copy_names_its_focus(self):
         # A long press and a tap leave the same nodes. A run that selected

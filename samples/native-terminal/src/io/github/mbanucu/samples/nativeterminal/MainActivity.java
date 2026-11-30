@@ -248,7 +248,7 @@ public final class MainActivity extends Activity {
                         writeEvidence("diag:ime-at-read active="
                                 + (again != null && again.isActive(anchor)));
                     }, 400);
-                }, 1400);
+                }, 2500);
             }
         } else {
             // A terminal is the thing with the cursor: focused, so the IME and

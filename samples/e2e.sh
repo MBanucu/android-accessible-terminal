@@ -2112,22 +2112,28 @@ test_selection_and_copy() {
 # On the fix the grid stays the display's; before it, the window/inset shrink
 # took 81 rows down to 48 and the keep-top copy lost the demo.
 test_ime_diagnostic() {
-    local component attempt mark line grid tree
-    component=$(device shell "cmd package resolve-activity --brief com.termux" \
-        2>/dev/null | tr -d '\r' | tail -1)
-    device shell "am force-stop com.termux; am start -n '$component'" >/dev/null 2>&1
-    sleep 4
-    device shell "input tap 700 1500" >/dev/null 2>&1
-    for attempt in $(seq 1 20); do
-        device shell dumpsys input_method 2>/dev/null \
-            | grep -aq 'mInputShown=true' && break
-        sleep 0.5
-    done
+    local mark line grid tree drawn
+    # No keyboard on the launch: the demo has to draw on the display's 81 rows,
+    # the way it did in run 46343135076. The page raises the IME itself after
+    # that, so the shrink lands under rows that are already written.
+    device shell "am start -a android.intent.action.MAIN -c android.intent.category.HOME" \
+        >/dev/null 2>&1
+    sleep 2
     say "  ime diagnostic: before launch: $(device shell dumpsys input_method 2>/dev/null \
         | grep -a 'mInputShown=' | head -1 | tr -d '\r')"
 
     launch --ez selection true --ez noIme true --ez imeAfterDraw true
     mark=$(evidence_bytes)
+    if ! await_after "selection:drawn" "$mark" 20; then
+        bad "ime: the demo never drew"
+        return
+    fi
+    drawn=$(new_evidence "$mark" | grep -a '^### selection:drawn' | tail -1)
+    say "  ime diagnostic: draw: $drawn"
+    case $drawn in
+        *rows=81*) ok "ime: the demo drew on the 80x81 grid" ;;
+        *) bad "ime: the demo drew before the grid settled ($drawn)"; return ;;
+    esac
     if ! await_after "diag:ime-at-read" "$mark" 20; then
         bad "ime: the page never reported the diagnostic IME"
         return

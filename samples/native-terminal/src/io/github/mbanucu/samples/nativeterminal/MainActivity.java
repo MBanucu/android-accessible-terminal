@@ -240,6 +240,22 @@ public final class MainActivity extends Activity {
                             | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
             ui.postDelayed(this::hideIme, 400);
             ui.postDelayed(this::hideIme, 1200);
+            if (getIntent() != null && getIntent().getBooleanExtra("imeAfterDraw", false)) {
+                // DIAGNOSTIC for #40, scratch branch only: put an IME up just
+                // after the demo has drawn, so the window can shrink under the
+                // rows the first read is looking for.
+                ui.postDelayed(() -> {
+                    terminal.setFocusable(true);
+                    terminal.setFocusableInTouchMode(true);
+                    terminal.requestFocus();
+                    InputMethodManager imm = (InputMethodManager)
+                            getSystemService(INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.showSoftInput(terminal, InputMethodManager.SHOW_IMPLICIT);
+                    }
+                    writeEvidence("diag:ime-after-draw");
+                }, 1000);
+            }
         } else {
             // A terminal is the thing with the cursor: focused, so the IME and
             // `adb shell input text` land in its InputConnection without a tap.

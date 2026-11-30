@@ -235,17 +235,19 @@ android {
 
 `.github/workflows/emulator-e2e.yml` runs the recording `samples/e2e.sh` on
 every push to `main` and on `workflow_dispatch`, inside a fresh API 35
-`google_apis` x86_64 AVD. The AVD's config sets `hw.lcd.width=1440`,
-`hw.lcd.height=3200` and `hw.lcd.density=640` before the emulator starts: that
-is the profile the phone reports from `wm size` and `wm density` with no
-override, i.e. 360×800 dp, and the script verifies it instead of resizing at
-test time. Every run logs the device's `wm size`, its `wm density` and the grid
-the suite measured. The grid is recorded, not asserted: after the resize it is
-`80x28`, the phone's number, while the rows before the resize depend on whether
-the IME's layout has arrived yet (`80x47` when it has, `80x81` when it has not;
-the phone's run was `80x45 -> 80x28`). `samples/e2e.sh` has no dpi assertion of
-its own, on purpose: it runs on the phone too, and a density belongs to the
-device the AVD emulates, not to the suite.
+`google_apis` x86_64 AVD. The AVD's config sets `hw.lcd.width=1080`,
+`hw.lcd.height=2400` and `hw.lcd.density=480` before the emulator starts: that
+is the phone's 360×800 dp layout at 0.75 scale, and the script verifies it
+instead of resizing at test time. The native `1440x3200` at `640` dpi profile is
+what the self-hosted exact-device job uses; the AVD's software AVC encoder
+refuses to configure at 1440x3200, so a run on it could not record. Every run
+logs the device's `wm size`, its `wm density` and the grid the suite measured.
+The grid is recorded, not asserted: after the resize it is `80x28`, the phone's
+number (the dp width is the same), while the rows before the resize depend on
+whether the IME's layout has arrived yet (`80x47` when it has, `80x81` when it
+has not; the phone's run was `80x45 -> 80x28`). `samples/e2e.sh` has no dpi
+assertion of its own, on purpose: it runs on the phone too, and a density
+belongs to the device the AVD emulates, not to the suite.
 [ci/emulator-e2e.sh](ci/emulator-e2e.sh) fails on a missing emulator, missing
 KVM, a non-x86_64 runtime, a different display profile, a missing Termux and an
 exit 77 from the suite; a skip is never green. It installs the pinned

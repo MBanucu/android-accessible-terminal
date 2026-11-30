@@ -59,14 +59,16 @@ APP_APK_DEFAULT="$ROOT/samples/out/native-terminal.apk"
 API_LEVEL="35"
 DEVICE_ABI="x86_64"
 # The hosted job cannot match the phone's SoC, DokeOS or 120 Hz, but it can match
-# the display the phone reports: 1440x3200 at 640 dpi with no override, i.e.
-# 360x800 dp. The profile is set in the AVD config before the emulator starts;
+# the phone's 360x800 dp layout: 1080x2400 at 480 dpi is that layout at 0.75
+# scale. The AVD's software AVC encoder refuses 1440x3200, so the run would not
+# record at native resolution; the self-hosted exact-device job keeps 1440x3200
+# at 640 dpi. The profile is set in the AVD config before the emulator starts;
 # this script verifies it instead of changing it, because a display override at
 # test time would make the run pass on a profile the phone does not have. The
 # grid is logged afterwards, not checked: its pre-resize rows depend on whether
 # the IME's layout has arrived, while the density is a property of the AVD.
-DISPLAY_SIZE="1440x3200"
-DISPLAY_DENSITY="640"
+DISPLAY_SIZE="1080x2400"
+DISPLAY_DENSITY="480"
 KVM_DEVICE="${KVM_DEVICE:-/dev/kvm}"
 
 # The suite is samples/e2e.sh; the override exists for the deviceless tests,

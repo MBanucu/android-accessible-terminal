@@ -186,8 +186,7 @@ public final class PerfActivity extends Activity {
             if (frame.getWidth() > 0) {
                 width = Math.min(width, frame.getWidth());
             }
-            params.width = width;
-            terminal.setLayoutParams(params);
+            resize(current, width, params.height);
             return;
         }
         if (rows != targetRows) {
@@ -196,8 +195,7 @@ public final class PerfActivity extends Activity {
             if (height == terminal.getHeight()) {
                 height += targetRows > rows ? 1 : -1;
             }
-            params.height = height;
-            terminal.setLayoutParams(params);
+            resize(current, params.width, height);
             return;
         }
         sizing = false;
@@ -208,6 +206,23 @@ public final class PerfActivity extends Activity {
         } else {
             ui.postDelayed(() -> measureScroll(current), 250);
         }
+    }
+
+    /**
+     * Applies a corrected size after the current traversal. A requestLayout
+     * issued from onSizeChanged is dropped while the layout pass is already
+     * handling the views that asked to be laid out again, which left the first
+     * hosted run stuck at 80x36; posting the resize starts a fresh traversal.
+     */
+    private void resize(int current, int width, int height) {
+        ui.post(() -> {
+            if (current != generation || !sizing || finished) {
+                return;
+            }
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(width, height);
+            params.gravity = Gravity.TOP;
+            terminal.setLayoutParams(params);
+        });
     }
 
     // --- feed-to-frame ---------------------------------------------------------

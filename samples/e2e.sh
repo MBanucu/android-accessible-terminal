@@ -2214,7 +2214,7 @@ test_read_only_log() {
     local summary rows actions mark state_line scroll_before scroll_after
     local following read_only text_editor connection shown i
     local tree line last_line bounds last_bounds left top right bottom
-    local last_left last_top last_right last_bottom cols cell_width row_height
+    local last_left last_top last_right last_bottom cols row_height
     local tap_x tap_y from_y to_y top_before top_after
     local row_text word selected_b64 selected clipboard_b64 clipboard
 
@@ -2280,7 +2280,7 @@ test_read_only_log() {
     [ "$row_height" -gt 0 ] || row_height=1
     # Inside the word, not on the screen's left edge: an edge press can be the
     # system's back gesture.
-    tap_x=$((left + cell_width * 2))
+    tap_x=$((left + (2 * 2 + 1) * (right - left) / (2 * cols)))
     tap_y=$((top + row_height / 2))
     ui_sequence "tap $tap_x $tap_y" >/dev/null 2>&1
     sleep 1
@@ -2404,7 +2404,7 @@ $((left + (right - left) / 2)) $to_y 120" >/dev/null 2>&1
     row_height=$(( bottom - top ))
     [ "$row_height" -gt 0 ] || row_height=1
     word=$(printf '%s' "$row_text" | awk '{ print $1 }')
-    tap_x=$((left + cell_width * 2))
+    tap_x=$((left + (2 * 2 + 1) * (right - left) / (2 * cols)))
     tap_y=$((top + row_height / 2))
     ui_sequence "swipe $tap_x $tap_y $((tap_x + 1)) $tap_y 800" >/dev/null 2>&1
     mark=$(evidence_bytes)

@@ -485,7 +485,9 @@ public final class PerfActivity extends Activity {
         cases.put(result);
         appendLine(result);
         Log.i(TAG, "PERF " + result);
-        writeSummary(false);
+        // perf.json is written only when the run finishes or fails. A partial
+        // summary with complete:false would be indistinguishable from a failed
+        // one to the polling script, which then stops the next case.
     }
 
     private void nextCase() {

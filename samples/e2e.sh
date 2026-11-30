@@ -1494,7 +1494,12 @@ test_session_resize_follows_the_view() {
 # --- what a service can read --------------------------------------------------
 
 test_rows_and_events() {
-    launch
+    # This check is the accessibility tree and its events, not the keyboard. An
+    # IME that opens after the demo has drawn shrinks the window under it; #42
+    # keeps the bottom rows and moves the demo's top rows into history, where
+    # they are no longer row nodes. The shell is an input page, so the launch
+    # default keeps the IME; this check asks for the fixed grid it measures.
+    launch --ez noIme true
     # The old poll gave the view a second to draw; the wait for launch evidence
     # does not, so the rows this check reads are waited for explicitly.
     await_rows 5 10
@@ -1580,6 +1585,11 @@ test_service_types_into_a_termux_session() {
 # prove the parser carried every glyph; the pixels prove a truecolor
 # background reached the cells, which the row text cannot show.
 test_entry_page_symbols() {
+    # The check is the page's glyphs, not the keyboard. This page draws once and
+    # does not redraw when the grid changes, so the launch's one-shot default
+    # keeps the IME out: #42 keeps the alternate screen's bottom rows and the
+    # page's top rows live only until its next redraw. The IME shrink itself is
+    # the ime42 diagnostic's job.
     launch --ez symbols true
     if ! await "symbols-tui:started" 30 || ! await "SYMBOLS" 25; then
         bad "symbols: the entry-page TUI never drew"
@@ -1627,6 +1637,9 @@ test_entry_page_symbols() {
 # `assets/tui-modes.py` sends the whole set and draws one sentinel: a payload
 # that leaked is text in the tree, and a mode that swallowed input never quits.
 test_entry_page_modes() {
+    # Same as the symbols page: the sentinel and the consumed modes are the
+    # check, and the page does not redraw on a grid change, so the one-shot
+    # launch default keeps the IME out of a race it was never part of.
     launch --ez modes true
     if ! await "modes-tui:started" 30 || ! await "MODES-OK" 25; then
         bad "modes: the entry-page TUI never drew"
@@ -1814,7 +1827,8 @@ test_grapheme_cells() {
 # it valid. The gestures are the probe's dispatchGesture, not `input`; the
 # assertions are the app's evidence and the clipboard the app reads back.
 test_selection_and_copy() {
-    launch --ez selection true --ez noIme true
+    # A demo page that draws once: the launch default keeps the IME out.
+    launch --ez selection true
     if ! await "selection:drawn" 20; then
         bad "selection: the demo never drew"
         return

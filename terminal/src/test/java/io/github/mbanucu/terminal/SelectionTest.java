@@ -194,13 +194,16 @@ public final class SelectionTest {
                 selection.text());
         screen.resize(5, 2);
         selection.clamp();
-        check("a shorter grid drops the row it no longer has", "ne\ntwo",
-                selection.text());
+        // The row the selection started on did not disappear: the shrink
+        // pushed it into history at the same absolute row, so the range still
+        // holds the same three rows and copies the same text.
+        check("a shorter grid keeps the selected row that moved to history",
+                "ne\ntwo\nthre", selection.text());
         check("the selected start cell is still inside", "true",
                 String.valueOf(selection.contains(0, 1)));
         check("the selected end cell is still inside", "true",
                 String.valueOf(selection.contains(1, 2)));
-        check("the removed row is not", "false",
+        check("a row below the visible grid is not", "false",
                 String.valueOf(selection.contains(2, 0)));
 
         Screen narrow = new Screen(10, 2);

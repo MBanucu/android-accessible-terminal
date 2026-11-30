@@ -235,12 +235,20 @@ android {
 `.github/workflows/emulator-e2e.yml` runs `bash samples/e2e.sh --no-record` on
 every push to `main` and on `workflow_dispatch`, inside a fresh API 35
 `google_apis` x86_64 AVD. The AVD's config sets `hw.lcd.width=1440`,
-`hw.lcd.height=3200` and `hw.lcd.density=560` before the emulator starts, which
-is 411×914 dp — the XPLORE 2's logical display — and the script verifies that
-profile instead of resizing at test time. [ci/emulator-e2e.sh](ci/emulator-e2e.sh)
-fails on a missing emulator, missing KVM, a non-x86_64 runtime, a different
-display profile, a missing Termux and an exit 77 from the suite; a skip is never
-green. It installs the pinned debuggable Termux universal APK, writes
+`hw.lcd.height=3200` and `hw.lcd.density=640` before the emulator starts: that
+is the profile the phone reports from `wm size` and `wm density` with no
+override, i.e. 360×800 dp, and the script verifies it instead of resizing at
+test time. Every run logs the device's `wm size`, its `wm density` and the grid
+the suite measured. The grid is recorded, not asserted: after the resize it is
+`80x28`, the phone's number, while the rows before the resize depend on whether
+the IME's layout has arrived yet (`80x47` when it has, `80x81` when it has not;
+the phone's run was `80x45 -> 80x28`). `samples/e2e.sh` has no dpi assertion of
+its own, on purpose: it runs on the phone too, and a density belongs to the
+device the AVD emulates, not to the suite.
+[ci/emulator-e2e.sh](ci/emulator-e2e.sh) fails on a missing emulator, missing
+KVM, a non-x86_64 runtime, a different display profile, a missing Termux and an
+exit 77 from the suite; a skip is never green. It installs the pinned
+debuggable Termux universal APK, writes
 `allow-external-apps=true` through `run-as`, installs `python3` and `curses`
 into Termux (a fresh bootstrap has neither and every `tui-*`/`tty-*` check runs
 its program with `python3`), builds `libnative_terminal.so` for `arm64-v8a` and

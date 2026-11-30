@@ -62,8 +62,8 @@ DEVICE_ABI="x86_64"
 # 360x800 dp. The profile is set in the AVD config before the emulator starts;
 # this script verifies it instead of changing it, because a display override at
 # test time would make the run pass on a profile the phone does not have. The
-# grid is logged afterwards, not checked: its rows follow the window and the IME,
-# while the density is a property of the AVD.
+# grid is logged afterwards, not checked: its pre-resize rows depend on whether
+# the IME's layout has arrived, while the density is a property of the AVD.
 DISPLAY_SIZE="1440x3200"
 DISPLAY_DENSITY="640"
 KVM_DEVICE="${KVM_DEVICE:-/dev/kvm}"

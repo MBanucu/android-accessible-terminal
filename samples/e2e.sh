@@ -93,7 +93,7 @@ CHECKS_RUN=0
 # test/timings.sh takes this list as the run's order and names the check in
 # progress from it; a name that is out of place makes the estimate claim the run
 # is somewhere it is not.
-CHECKS="cursor cursor-escapes colour tui tui-echo tui-caret tui-blink tui-bg tui-symbols tui-modes pty pty-flags pty-raw tty-tabs tty-scroll tty-edit tty-graphemes selection tty-typing tui-fast-typing tui-fast-typing-load resize rows session session-resize"
+CHECKS="cursor cursor-escapes colour tui tui-echo tui-caret tui-blink tui-bg tui-symbols tui-modes pty pty-flags pty-raw tty-tabs tty-scroll tty-edit tty-graphemes ime42 selection tty-typing tui-fast-typing tui-fast-typing-load resize rows session session-resize"
 FAIL=0
 FAIL_COUNT=0
 
@@ -2110,6 +2110,55 @@ test_selection_and_copy() {
     fi
 }
 
+# --- the interactive shrink diagnostic for #42 (scratch branches only) ----------
+
+# The interactive page (noIme=false) draws on the display's 81 rows first, then
+# raises its own editor-backed IME. The window/insets shrink the grid, which is
+# the product path #42 is about: the demo at the bottom must stay on the grid or
+# be readable in history, not vanish. The page reports both the grid and whether
+# screenText() (history first) still holds the demo.
+test_ime42_diagnostic() {
+    local mark before after grid rows
+    device shell "am start -a android.intent.action.MAIN -c android.intent.category.HOME" \
+        >/dev/null 2>&1
+    sleep 2
+    say "  ime42 diagnostic: before launch: $(device shell dumpsys input_method 2>/dev/null \
+        | grep -a 'mInputShown=' | head -1 | tr -d '\r')"
+    launch --ez selection true --ez imeAfterDraw true
+    mark=$(evidence_bytes)
+    if ! await_after "diag:ime-before" "$mark" 25; then
+        bad "ime42: the page never drew before the IME"
+        return
+    fi
+    before=$(new_evidence "$mark" | grep -a '^### diag:ime-before' | tail -1)
+    say "  ime42 diagnostic: before IME: $before"
+    case $before in
+        *grid=80x81*demo=true*) ok "ime42: the demo drew on the 80x81 grid before the IME" ;;
+        *) bad "ime42: the page was not at 81 rows with the demo before the IME ($before)"; return ;;
+    esac
+    if ! await_after "diag:ime-after " "$mark" 25; then
+        bad "ime42: the page never reported the grid with the IME up"
+        return
+    fi
+    after=$(new_evidence "$mark" | grep -a '^### diag:ime-after ' | tail -1)
+    say "  ime42 diagnostic: after IME: $after"
+    grid=$(printf '%s\n' "$after" | sed -n 's/.* grid=\([0-9]*x[0-9]*\).*/\1/p')
+    rows=${grid##*x}
+    case $grid in
+        ''|*[!0-9x]*) bad "ime42: the page reported no grid with the IME up ($after)"; return ;;
+    esac
+    if [ "${rows:-0}" -lt 81 ]; then
+        ok "ime42: the IME shrank the interactive grid to $grid"
+    else
+        bad "ime42: the IME did not shrink the interactive grid ($grid)"
+    fi
+    case $after in
+        *demo=true*newest=true*)
+            ok "ime42: the demo rows survived the shrink on the grid or in history" ;;
+        *) bad "ime42: the demo rows disappeared from the grid and history ($after)" ;;
+    esac
+}
+
 # --- typing under load ---------------------------------------------------------
 
 # One ACTION_SET_TEXT and Enter, with no retry: this check counts what the
@@ -2379,6 +2428,7 @@ check tty-tabs test_tab_stops
 check tty-scroll test_scroll_region
 check tty-edit test_insert_and_delete
 check tty-graphemes test_grapheme_cells
+check ime42 test_ime42_diagnostic
 check selection test_selection_and_copy
 check tty-typing test_fast_typing_keeps_every_letter
 check tui-fast-typing test_curses_fast_typing

@@ -113,6 +113,11 @@ public final class MainActivity extends Activity {
         // IME out of the way the view's grid is the display's, not a function of
         // whether the keyboard happened to dock, float or not appear at all.
         boolean noIme = getIntent() != null && getIntent().getBooleanExtra("noIme", false);
+        // Scratch diagnostic for #42, not part of the fix: draw the interactive
+        // page at the display's rows, then raise an IME and report what happened
+        // to the demo rows.
+        boolean imeAfterDraw = getIntent() != null
+                && getIntent().getBooleanExtra("imeAfterDraw", false);
         IntentFilter resizes = new IntentFilter(ACTION_RESIZE);
         IntentFilter dumps = new IntentFilter(ACTION_DUMP);
         IntentFilter selections = new IntentFilter(ACTION_SELECTION);
@@ -240,6 +245,42 @@ public final class MainActivity extends Activity {
                             | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
             ui.postDelayed(this::hideIme, 400);
             ui.postDelayed(this::hideIme, 1200);
+        } else if (imeAfterDraw) {
+            // DIAGNOSTIC for #42, scratch branch only. Start like the interactive
+            // page (ADJUST_RESIZE, IME inset counted) but keep the keyboard down
+            // until the demo has drawn on the display's rows, then raise an
+            // editor-backed keyboard and read the grid and the demo afterwards.
+            getWindow().setSoftInputMode(
+                    android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                            | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            ui.postDelayed(this::hideIme, 300);
+            ui.postDelayed(this::hideIme, 900);
+            ui.postDelayed(() -> {
+                writeEvidence("diag:ime-before grid=" + gridCols + "x" + gridRows
+                        + " demo=" + terminal.screenText().contains("COPY-ONE first second"));
+                android.widget.EditText anchor = new android.widget.EditText(this);
+                anchor.setAlpha(0f);
+                anchor.setLayoutParams(new LinearLayout.LayoutParams(1, 1));
+                anchor.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NONE);
+                root.addView(anchor);
+                anchor.requestFocus();
+                InputMethodManager imm = (InputMethodManager)
+                        getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.showSoftInput(anchor, InputMethodManager.SHOW_IMPLICIT);
+                    imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
+                }
+                writeEvidence("diag:ime-after-draw focus=" + anchor.hasFocus());
+                ui.postDelayed(() -> {
+                    String text = terminal.screenText();
+                    InputMethodManager again = (InputMethodManager)
+                            getSystemService(INPUT_METHOD_SERVICE);
+                    writeEvidence("diag:ime-after grid=" + gridCols + "x" + gridRows
+                            + " demo=" + text.contains("COPY-ONE first second")
+                            + " newest=" + text.contains("SELECTION-BOTTOM end")
+                            + " active=" + (again != null && again.isActive(anchor)));
+                }, 2500);
+            }, 2500);
         } else {
             // A terminal is the thing with the cursor: focused, so the IME and
             // `adb shell input text` land in its InputConnection without a tap.

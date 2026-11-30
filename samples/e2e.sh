@@ -1580,7 +1580,12 @@ test_service_types_into_a_termux_session() {
 # prove the parser carried every glyph; the pixels prove a truecolor
 # background reached the cells, which the row text cannot show.
 test_entry_page_symbols() {
-    launch --ez symbols true
+    # The check is the page's glyphs, not the keyboard. This page draws once and
+    # does not redraw when the grid changes, so an IME opening after the draw
+    # would race the row read: #42 keeps the alternate screen's bottom rows and
+    # the page's top rows live only until its next redraw. The IME shrink itself
+    # is the ime42 diagnostic's job.
+    launch --ez symbols true --ez noIme true
     if ! await "symbols-tui:started" 30 || ! await "SYMBOLS" 25; then
         bad "symbols: the entry-page TUI never drew"
         return
@@ -1627,7 +1632,10 @@ test_entry_page_symbols() {
 # `assets/tui-modes.py` sends the whole set and draws one sentinel: a payload
 # that leaked is text in the tree, and a mode that swallowed input never quits.
 test_entry_page_modes() {
-    launch --ez modes true
+    # Same as the symbols page: the sentinel and the consumed modes are the
+    # check, and the page does not redraw on a grid change, so keep the IME out
+    # of a race it was never part of.
+    launch --ez modes true --ez noIme true
     if ! await "modes-tui:started" 30 || ! await "MODES-OK" 25; then
         bad "modes: the entry-page TUI never drew"
         return

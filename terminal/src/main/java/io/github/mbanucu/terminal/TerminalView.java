@@ -470,7 +470,11 @@ public final class TerminalView extends View {
         // reader saw only its cursor - a green block in the bottom-left corner.
         int rows = Math.max(4, (int) (height / cellHeight) - 1);
         if (cols != screen.cols() || rows != screen.rows()) {
-            screen.resize(cols, rows);
+            // A shrink appends the primary screen's old top rows to history.
+            // At the bottom the view follows the new bottom; scrolled back, the
+            // offset moves with those rows so the reader keeps the same content.
+            int dropped = screen.resize(cols, rows);
+            viewport.followOutput(dropped);
             viewport.clamp();
             selection.clamp();
             accessibility.resetRows();

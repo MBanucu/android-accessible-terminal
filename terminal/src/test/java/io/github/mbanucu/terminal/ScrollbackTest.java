@@ -15,6 +15,7 @@ public final class ScrollbackTest {
         scrollbackOnResize();
         scrollbackAndAlternateScreen();
         scrollbackErase();
+        shrinkKeepsCellsInHistory();
 
         TestSupport.report("scrollback checks");
     }
@@ -80,6 +81,37 @@ public final class ScrollbackTest {
         screen.feed("\u001b[?1049l");
         check("the main history survives the alternate screen", "main", screen.historyLine(0));
         check("the main screen comes back", "second", screen.line(0));
+    }
+
+    /**
+     * A row that leaves the grid in a shrink is history, not a string: its
+     * colours, attributes and a wide glyph's two cells have to travel with it.
+     */
+    private static void shrinkKeepsCellsInHistory() {
+        Screen screen = new Screen(10, 3);
+        screen.feed("\u001b[4;31;44m\u65e5x\u001b[0m\r\nsecond\r\nthird");
+        check("the wide marked row starts on the grid", "\u65e5x", screen.line(0));
+
+        screen.resize(10, 2);
+
+        check("the row that fell off the top is in history", "\u65e5x",
+                screen.historyLine(0));
+        check("its foreground survived", "0xcc0000",
+                hex(screen.historyForeground(0, 0)));
+        check("its background survived", "0x3465a4",
+                hex(screen.historyBackground(0, 0)));
+        check("its underline survived", "true",
+                String.valueOf(CellAttributes.has(screen.historyAttribute(0, 0),
+                        CellAttributes.UNDERLINE)));
+        check("the wide glyph's second cell is still its continuation", "true",
+                String.valueOf(Cell.isContinuation(screen.historyCell(0, 1))));
+        check("the grid kept the rows below it", "second", screen.line(0));
+
+        Screen narrow = new Screen(10, 3);
+        narrow.feed("abc\u65e5\r\nsecond\r\nthird");
+        narrow.resize(4, 2);
+        check("narrowing as it leaves drops the half a wide glyph cannot keep",
+                "abc", narrow.historyLine(0));
     }
 
     private static void scrollbackErase() {

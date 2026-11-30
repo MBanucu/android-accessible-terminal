@@ -22,6 +22,7 @@ public final class SelectionCopyTest {
         crossesHistoryAndGrid();
         copiesNothingWhenEmpty();
         copiesTheSameTextAfterClamping();
+        keepsCopiedRowsThatMoveIntoHistory();
 
         TestSupport.report("selection copy checks");
     }
@@ -104,5 +105,33 @@ public final class SelectionCopyTest {
         screen.resize(5, 2);
         selection.clamp();
         check("a resize keeps the payload on its cells", "two", selection.text());
+    }
+
+    /**
+     * #42: a shrink keeps the newest grid rows and moves the top rows into
+     * history. A range that spanned them is still the same text in the same
+     * order, and scrolling up to read the moved row does not change it.
+     */
+    private static void keepsCopiedRowsThatMoveIntoHistory() {
+        Screen screen = new Screen(10, 3);
+        screen.feed("ONE\r\nTWO\r\nTHREE");
+        Viewport viewport = new Viewport(screen);
+        Selection selection = new Selection(screen, viewport);
+        selection.begin(0, 0);
+        selection.extendTo(2, 4);
+        check("the three-row range copies in order", "ONE\nTWO\nTHREE",
+                selection.text());
+
+        int dropped = screen.resize(5, 2);
+        viewport.followOutput(dropped);
+        viewport.clamp();
+        selection.clamp();
+
+        check("the moved row is in history", "ONE", screen.historyLine(0));
+        check("the range still copies the same three rows", "ONE\nTWO\nTHREE",
+                selection.text());
+        viewport.scrollTo(1);
+        check("reading the moved row in history does not change the payload",
+                "ONE\nTWO\nTHREE", selection.text());
     }
 }

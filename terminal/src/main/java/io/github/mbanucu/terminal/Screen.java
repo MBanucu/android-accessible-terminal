@@ -67,6 +67,15 @@ final class Screen implements EscapeParser.Handler {
     private int savedCol;
     private int scrollTop;
     private int scrollBottom;
+    /**
+     * Whether a row shrink has put the grid's bottom at the bottom of the view.
+     *
+     * <p>Once that has happened, growing adds rows at the top so the rows the
+     * shell left at the bottom stay there. Before the first shrink there is no
+     * such anchor, and growth keeps the old top-down layout the tests and a
+     * fresh screen expect.
+     */
+    private boolean bottomAnchored;
     /** Rows scrolled off the top of the primary screen, oldest first. */
     private final Scrollback scrollback;
 
@@ -101,27 +110,60 @@ final class Screen implements EscapeParser.Handler {
     }
 
     /**
-     * Changes the grid when the view does, keeping what still fits.
+     * Changes the grid when the view does, keeping the newest rows.
      *
      * <p>A program is told about this separately - `ioctl(TIOCSWINSZ)` on a pty
-     * this app owns, `stty` for one Termux owns - and redraws to the new size;
-     * this only makes room for that redraw.
+     * this app owns, `stty` for one Termux owns - and redraws to the new size.
+     * That redraw is enough for the alternate screen, whose program owns the
+     * whole window, but not for a shell: it only writes new output and cannot
+     * redraw the history above it.
+     *
+     * <p>Rows are therefore anchored to the bottom. A shrink keeps the bottom
+     * {@code newRows} rows and appends the primary buffer's top rows to
+     * {@link #scrollback} in order, so nothing that was visible disappears from
+     * both the grid and the history. The alternate buffer has no history, so its
+     * top rows are dropped; a full-screen program redraws them. The cursor and
+     * the saved cursor move with the rows they were on.
+     *
+     * <p>Growing after a shrink adds the new rows at the top, which keeps the
+     * bottom - the shell's prompt - where it was and means a later shrink does
+     * not push the same rows into history twice. Before the first shrink, growth
+     * keeps the existing top-down layout.
+     *
+     * @return how many primary rows moved into history
      */
-    void resize(int newCols, int newRows) {
+    int resize(int newCols, int newRows) {
         if (newCols < 2 || newRows < 1 || (newCols == cols && newRows == rows)) {
-            return;
+            return 0;
+        }
+        int dropped = Math.max(0, rows - newRows);
+        int added = Math.max(0, newRows - rows);
+        int shift;
+        if (dropped > 0) {
+            // Copy the rows before scrollback.resize trims them to the new
+            // width, so a narrow shrink cuts them exactly as it did before.
+            for (int row = 0; row < dropped; row++) {
+                scrollback.add(new HistoryRow(main[row].clone(), mainFg[row].clone(),
+                        mainBg[row].clone(), mainAttr[row].clone(), mainWrapped[row]));
+            }
+            bottomAnchored = true;
+            shift = -dropped;
+        } else if (added > 0 && bottomAnchored) {
+            shift = added;
+        } else {
+            shift = 0;
         }
         scrollback.resize(newCols);
-        main = copy(main, cols, rows, newCols, newRows);
-        alt = copy(alt, cols, rows, newCols, newRows);
-        mainFg = copyColours(mainFg, cols, rows, newCols, newRows);
-        altFg = copyColours(altFg, cols, rows, newCols, newRows);
-        mainBg = copyColours(mainBg, cols, rows, newCols, newRows);
-        altBg = copyColours(altBg, cols, rows, newCols, newRows);
-        mainAttr = copyColours(mainAttr, cols, rows, newCols, newRows);
-        altAttr = copyColours(altAttr, cols, rows, newCols, newRows);
-        mainWrapped = copyFlags(mainWrapped, rows, newRows);
-        altWrapped = copyFlags(altWrapped, rows, newRows);
+        main = copy(main, cols, rows, newCols, newRows, shift);
+        alt = copy(alt, cols, rows, newCols, newRows, shift);
+        mainFg = copyColours(mainFg, cols, rows, newCols, newRows, shift);
+        altFg = copyColours(altFg, cols, rows, newCols, newRows, shift);
+        mainBg = copyColours(mainBg, cols, rows, newCols, newRows, shift);
+        altBg = copyColours(altBg, cols, rows, newCols, newRows, shift);
+        mainAttr = copyColours(mainAttr, cols, rows, newCols, newRows, shift);
+        altAttr = copyColours(altAttr, cols, rows, newCols, newRows, shift);
+        mainWrapped = copyFlags(mainWrapped, rows, newRows, shift);
+        altWrapped = copyFlags(altWrapped, rows, newRows, shift);
         cells = alternate ? alt : main;
         colours = alternate ? altFg : mainFg;
         backgrounds = alternate ? altBg : mainBg;
@@ -131,43 +173,58 @@ final class Screen implements EscapeParser.Handler {
         rows = newRows;
         scrollTop = 0;
         scrollBottom = rows - 1;
-        cursorRow = Math.min(cursorRow, rows - 1);
+        cursorRow = Math.max(0, Math.min(rows - 1, cursorRow + shift));
         cursorCol = Math.min(cursorCol, cols - 1);
+        savedRow = Math.max(0, Math.min(rows - 1, savedRow + shift));
         wrapPending = false;
+        return dropped;
     }
 
     private static String[][] copy(String[][] from, int fromCols, int fromRows, int toCols,
-            int toRows) {
+            int toRows, int shift) {
         String[][] to = new String[toRows][toCols];
         for (String[] row : to) {
             Arrays.fill(row, Cell.BLANK);
         }
         int keepCols = Math.min(fromCols, toCols);
-        int keepRows = Math.min(fromRows, toRows);
-        for (int row = 0; row < keepRows; row++) {
-            System.arraycopy(from[row], 0, to[row], 0, keepCols);
+        for (int fromRow = 0; fromRow < fromRows; fromRow++) {
+            int toRow = fromRow + shift;
+            if (toRow < 0 || toRow >= toRows) {
+                continue;
+            }
+            System.arraycopy(from[fromRow], 0, to[toRow], 0, keepCols);
             // Narrowing can cut a wide glyph in half. Its base cannot fill the
             // column after it, so drop it rather than draw over the edge.
             if (keepCols == toCols && toCols < fromCols
-                    && Cell.width(to[row][toCols - 1]) == 2) {
-                to[row][toCols - 1] = Cell.BLANK;
+                    && Cell.width(to[toRow][toCols - 1]) == 2) {
+                to[toRow][toCols - 1] = Cell.BLANK;
             }
         }
         return to;
     }
 
     private static int[][] copyColours(int[][] from, int fromCols, int fromRows,
-            int toCols, int toRows) {
+            int toCols, int toRows, int shift) {
         int[][] to = new int[toRows][toCols];
-        for (int row = 0; row < Math.min(fromRows, toRows); row++) {
-            System.arraycopy(from[row], 0, to[row], 0, Math.min(fromCols, toCols));
+        int keepCols = Math.min(fromCols, toCols);
+        for (int fromRow = 0; fromRow < fromRows; fromRow++) {
+            int toRow = fromRow + shift;
+            if (toRow < 0 || toRow >= toRows) {
+                continue;
+            }
+            System.arraycopy(from[fromRow], 0, to[toRow], 0, keepCols);
         }
         return to;
     }
 
-    private static boolean[] copyFlags(boolean[] from, int fromRows, int toRows) {
+    private static boolean[] copyFlags(boolean[] from, int fromRows, int toRows, int shift) {
         boolean[] to = new boolean[toRows];
-        System.arraycopy(from, 0, to, 0, Math.min(fromRows, toRows));
+        for (int fromRow = 0; fromRow < fromRows; fromRow++) {
+            int toRow = fromRow + shift;
+            if (toRow >= 0 && toRow < toRows) {
+                to[toRow] = from[fromRow];
+            }
+        }
         return to;
     }
 

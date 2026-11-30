@@ -2098,11 +2098,10 @@ test_selection_and_copy() {
     else
         bad "selection: copy after the resize produced no answer"
     fi
-}
-
     # DIAGNOSTIC for #40: keep this check's evidence in the run artifact.
     say "  selection diagnostic: grids in this check: $(device shell "grep -a '^### grid:' '$FILES/evidence.txt'" 2>/dev/null | tr '\n' ' ')"
     device shell "grep -a -e '^### grid:' -e 'diag:ime-after-draw' -e 'diag:ime-at-read' -e 'selection:drawn' '$FILES/evidence.txt'" 2>/dev/null > "${EMULATOR_OUT:-out/emulator}/selection-diagnostic.txt"
+}
 
 # --- typing under load ---------------------------------------------------------
 

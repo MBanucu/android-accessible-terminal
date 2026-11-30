@@ -1909,7 +1909,7 @@ test_selection_and_copy() {
     fi
     settled_grid 16 >/dev/null || true
 
-    local tree line bounds left top right bottom cols cell_width row_height
+    local tree line bounds left top right bottom cols row_height
     local row_text word_col end_col press_x press_y hand_y
     local row2_line row2_bounds left2 top2 right2 bottom2 row2_text word2_col
     local foot_line foot_bounds foot_left foot_top foot_right foot_bottom
@@ -1968,9 +1968,7 @@ test_selection_and_copy() {
     read -r left top right bottom <<< "$bounds"
     read -r left2 top2 right2 bottom2 <<< "$row2_bounds"
     read -r foot_left foot_top foot_right foot_bottom <<< "$foot_bounds"
-    cell_width=$(( (right - left) / cols ))
     row_height=$(( bottom - top ))
-    [ "$cell_width" -gt 0 ] || cell_width=1
     [ "$row_height" -gt 0 ] || row_height=1
     row_text=$(printf '%s\n' "$line" | sed -n 's/.* text=\(.*\) desc=.*/\1/p')
     row2_text=$(printf '%s\n' "$row2_line" | sed -n 's/.* text=\(.*\) desc=.*/\1/p')
@@ -1981,11 +1979,15 @@ test_selection_and_copy() {
         return
     fi
     end_col=$((word_col + 5 - 1))
-    press_x=$((left + word_col * cell_width + cell_width / 2))
+    # Cell centres in exact proportion, not `col * cell_width`: cell_width
+    # is an integer division of a width that is not a multiple of cols, and
+    # on the 1080-wide emulator the rounding put the press on the space before
+    # 'first', so the long press selected the whole line instead of the word.
+    press_x=$((left + (2 * word_col + 1) * (right - left) / (2 * cols)))
     press_y=$((top + row_height / 2))
     hand_y=$((top + row_height / 2))
     target_col=$((word2_col + 6 - 1))
-    target_x=$((left2 + target_col * cell_width + cell_width / 2))
+    target_x=$((left2 + (2 * target_col + 1) * (right2 - left2) / (2 * cols)))
     target_y=$((top2 + row_height / 2))
 
     # A long press: a gesture that stays still long enough for the view's timer.
@@ -2009,7 +2011,7 @@ test_selection_and_copy() {
 
     # Drag the end handle one row down, to the end of 'fourth'. The handle's
     # end cell is the last letter of the first word.
-    reply=$(ui_sequence "swipe $((left + (end_col + 1) * cell_width)) $hand_y \
+    reply=$(ui_sequence "swipe $((left + (end_col + 1) * (right - left) / cols)) $hand_y \
 $target_x $target_y 500")
     if ! printf '%s\n' "$reply" | grep -aq 'code=0'; then
         bad "selection: the handle drag gesture was not accepted ($reply)"
@@ -2108,7 +2110,7 @@ $target_x $target_y 500")
         return
     fi
     read -r hist_left hist_top hist_right hist_bottom <<< "$hist_bounds"
-    hist_x=$((hist_left + filler_col * cell_width + cell_width / 2))
+    hist_x=$((hist_left + (2 * filler_col + 1) * (hist_right - hist_left) / (2 * cols)))
     hist_y=$((hist_top + row_height / 2))
     reply=$(ui_sequence "swipe $hist_x $hist_y $((hist_x + 1)) $hist_y 800")
     if ! printf '%s\n' "$reply" | grep -aq 'code=0'; then
@@ -2274,9 +2276,7 @@ test_read_only_log() {
     fi
     read -r left top right bottom <<< "$bounds"
     read -r last_left last_top last_right last_bottom <<< "$last_bounds"
-    cell_width=$(( (right - left) / cols ))
     row_height=$(( bottom - top ))
-    [ "$cell_width" -gt 0 ] || cell_width=1
     [ "$row_height" -gt 0 ] || row_height=1
     # Inside the word, not on the screen's left edge: an edge press can be the
     # system's back gesture.
@@ -2401,9 +2401,7 @@ $((left + (right - left) / 2)) $to_y 120" >/dev/null 2>&1
         return
     fi
     read -r left top right bottom <<< "$bounds"
-    cell_width=$(( (right - left) / cols ))
     row_height=$(( bottom - top ))
-    [ "$cell_width" -gt 0 ] || cell_width=1
     [ "$row_height" -gt 0 ] || row_height=1
     word=$(printf '%s' "$row_text" | awk '{ print $1 }')
     tap_x=$((left + cell_width * 2))

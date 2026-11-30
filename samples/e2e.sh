@@ -1832,7 +1832,7 @@ test_selection_and_copy() {
         sleep 0.5
     done
     say "  selection diagnostic: IME state before launch: $(device shell dumpsys input_method 2>/dev/null | grep -a 'mInputShown=' | head -1 | tr -d '\r')"
-    launch --ez selection true --ez noIme true --ez imeAfterDraw true
+    launch --ez selection true --ez noIme true
     if ! await "selection:drawn" 20; then
         bad "selection: the demo never drew"
         return
@@ -2101,6 +2101,63 @@ test_selection_and_copy() {
     # DIAGNOSTIC for #40: keep this check's evidence in the run artifact.
     say "  selection diagnostic: grids in this check: $(device shell "grep -a '^### grid:' '$FILES/evidence.txt'" 2>/dev/null | tr '\n' ' ')"
     device shell "grep -a -e '^### grid:' -e 'diag:ime-after-draw' -e 'diag:ime-at-read' -e 'selection:drawn' '$FILES/evidence.txt'" 2>/dev/null > "${EMULATOR_OUT:-out/emulator}/selection-diagnostic.txt"
+}
+
+# --- the IME-on-launch diagnostic for #40 (scratch branches only) ---------------
+
+# Reproduces the shape of run 46343135076: Termux's keyboard is on screen, then
+# the noIme selection page launches. The page itself raises an editor-backed IME
+# after the demo draws (--ez imeAfterDraw), so the keyboard is up *while the page
+# is measured* and the check can read the grid the page reports with it up.
+# On the fix the grid stays the display's; before it, the window/inset shrink
+# took 81 rows down to 48 and the keep-top copy lost the demo.
+test_ime_diagnostic() {
+    local component attempt mark line grid tree
+    component=$(device shell "cmd package resolve-activity --brief com.termux" \
+        2>/dev/null | tr -d '\r' | tail -1)
+    device shell "am force-stop com.termux; am start -n '$component'" >/dev/null 2>&1
+    sleep 4
+    device shell "input tap 700 1500" >/dev/null 2>&1
+    for attempt in $(seq 1 20); do
+        device shell dumpsys input_method 2>/dev/null \
+            | grep -aq 'mInputShown=true' && break
+        sleep 0.5
+    done
+    say "  ime diagnostic: before launch: $(device shell dumpsys input_method 2>/dev/null \
+        | grep -a 'mInputShown=' | head -1 | tr -d '\r')"
+
+    launch --ez selection true --ez noIme true --ez imeAfterDraw true
+    mark=$(evidence_bytes)
+    if ! await_after "diag:ime-at-read" "$mark" 20; then
+        bad "ime: the page never reported the diagnostic IME"
+        return
+    fi
+    line=$(new_evidence "$mark" | grep -a '^### diag:ime-at-read' | tail -1)
+    case $line in
+        *active=true*) ok "ime: the diagnostic keyboard is active" ;;
+        *) bad "ime: the diagnostic keyboard did not attach ($line)"; return ;;
+    esac
+
+    # Let the show animation finish (the resize/insets land with it), then read
+    # the grid the page is reporting while that keyboard is still up.
+    sleep 2
+    grid=$(new_evidence "$mark" | grep -a -o '### grid:[0-9]*x[0-9]*' \
+        | tail -1 | sed 's/### grid://')
+    say "  ime diagnostic: grid with the IME up: ${grid:-none}"
+    case $grid in
+        80x81) ok "ime: the grid stayed 80x81 with the IME up" ;;
+        '') bad "ime: the page reported no grid with the IME up" ;;
+        *) bad "ime: the IME changed the grid to $grid" ;;
+    esac
+
+    # The rows the first read needs must still be in the view. A shrunk grid
+    # keeps the top rows, so the demo at the bottom is what disappears.
+    tree=$(dump ime-diag)
+    if printf '%s\n' "$tree" | grep -aq 'COPY-ONE first second'; then
+        ok "ime: the demo rows are still in the view with the IME up"
+    else
+        bad "ime: the demo rows are gone with the IME up"
+    fi
 }
 
 # --- typing under load ---------------------------------------------------------
@@ -2372,6 +2429,7 @@ check tty-tabs test_tab_stops
 check tty-scroll test_scroll_region
 check tty-edit test_insert_and_delete
 check tty-graphemes test_grapheme_cells
+check ime-diag test_ime_diagnostic
 check selection test_selection_and_copy
 check tty-typing test_fast_typing_keeps_every_letter
 check tui-fast-typing test_curses_fast_typing

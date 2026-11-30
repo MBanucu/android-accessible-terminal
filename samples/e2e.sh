@@ -796,20 +796,6 @@ settled_grid() {
     return 1
 }
 
-# A line the evidence has that *starts* with the pattern: output, rather than the
-# shell echoing the command back (which contains the same text). Polled on the
-# device for the same reason `await` is.
-await_line() {
-    local pattern=$1 seconds=${2:-15}
-    timeout "$seconds" "$ADB" shell "i=0
-        while [ \$i -lt $((seconds * 10)) ]; do
-            grep -aqE -- '^$pattern' '$FILES/evidence.txt' 2>/dev/null && exit 0
-            sleep 0.1
-            i=\$((i + 1))
-        done
-        exit 1" >/dev/null 2>&1
-}
-
 # Every screen section in the evidence, without the raw pty transcript - that
 # one is full of the escape bytes the view consumed, on purpose.
 all_screens() {
@@ -925,6 +911,9 @@ await_screen() {
 # The row helpers are their own file so the deviceless tests can source them
 # without an adb device; see test/test_e2e_rows.py.
 source "$here/e2e-rows.sh"
+# The pty answer patterns and the output-line waiter (`await_line`) are their
+# own file for the same reason; see test/test_e2e_pty.py.
+source "$here/e2e-pty.sh"
 
 dump() {
     # The provider answers in the call and still writes the named file, so one
@@ -1000,12 +989,28 @@ test_pty_is_a_terminal() {
         bad "pty: no master descriptor in the evidence"
         return
     fi
-    if ! await "stdin-is-tty"; then
+    # The echo of `[ -t 0 ] && echo stdin-is-tty` contains `stdin-is-tty` too,
+    # so waiting on the bare string can return before the shell has answered.
+    # The answer is the line that starts with it. On a cold launch the four
+    # probes can be written in one UI frame, and then the echo and the answer
+    # are one read apart - a check that read the evidence in between failed on
+    # `/dev/pts/` that was already on its way.
+    if ! await_line "$PTY_STDIN_ANSWER" 15; then
         bad "pty: the shell never reported a terminal"
         return
     fi
-    expect "/dev/pts/" "pty: the shell is on a pty device"
-    expect "stdout-is-tty" "pty: stdout is a terminal"
+    # `tty` is the command; only its answer can name the device, so this stays
+    # output-only and a shell that is not on a pty still fails the check.
+    if await_line "$PTY_DEVICE_ANSWER" 15; then
+        ok "pty: the shell is on a pty device"
+    else
+        bad "pty: the shell is on a pty device (no '/dev/pts/' in evidence)"
+    fi
+    if await_line "$PTY_STDOUT_ANSWER" 15; then
+        ok "pty: stdout is a terminal"
+    else
+        bad "pty: stdout is a terminal (no 'stdout-is-tty' line in evidence)"
+    fi
 }
 
 # --- cursor jumps -------------------------------------------------------------
@@ -1391,15 +1396,15 @@ test_tui_background_box() {
 # The same escapes as a program writes them: pty, reader, grid, row nodes.
 test_cursor_escapes_from_a_program() {
     launch --ez sizeProbes false
-    if ! await "stdout-is-tty" 15; then
+    if ! await_line "$PTY_STDOUT_ANSWER" 15; then
         bad "cursor: no shell to print the escapes"
         return
     fi
-    # The app's own probes end with `echo still-alive; stty size`, half a second
-    # after the line above. Waiting for that answer instead of sleeping 4 s is
-    # what keeps a probe from being typed between this check's printf and its
+    # The app's own probes end with `echo still-alive; stty size`, a couple of
+    # seconds after the line above. Waiting for that answer instead of sleeping
+    # is what keeps a probe from being typed between this check's printf and its
     # Enter: they share the pty, and two submits landing together interleave.
-    await "still-alive" 6
+    await "still-alive" 10
     # `printf` is the program; the CUP sequences are its output. Clear first, so
     # the rows the jumps land on hold nothing but what the program put there.
     if type_in_app "printf \"\\033[2J\\033[10;3HPTY-JUMP\\033[3;40HROW-JUMP\"" \

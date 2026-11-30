@@ -216,11 +216,12 @@ frames instead, which is every change rather than three a second; see below.
 
 The stream is not part of this app: it is its own repository,
 [`screenstream`](https://github.com/MBanucu/screenstream), released to Maven
-Central and taken from there. `samples/build.sh` fetches the published AAR —
-`SCREENSTREAM_VERSION` pins the version, the `classes.jar` inside it goes on the
-classpath and to `d8`, and the download is checked against the `.sha1` the
-repository serves. So a sample builds against what a dependency would actually
-get, and a change to the library has to be published before a sample can use it.
+Central and taken from there. `a11y-probe/build.sh` fetches the published
+`screenstream` and `android-control-surface` AARs — `SCREENSTREAM_VERSION` pins
+both versions, their `classes.jar` files go on the classpath and to `d8`, and each
+download is checked against the `.sha1` the repository serves. So a sample builds
+against what a dependency would actually get, and a change to the library has to
+be published before a sample can use it.
 (The repository used to be checked in here as a submodule; once the build took the
 artifact, that second copy was a pin that could disagree with the version being
 compiled, so it is gone.) The library's `ScreenStreamActivity` asks the system for
@@ -232,7 +233,7 @@ device, and sent only when the screen changes. Anything on the phone attaches to
 
 ```bash
 # Consent. The app-op is the quiet way and needs no screen reader:
-adb shell appops set io.github.mbanucu.a11yprobe PROJECT_MEDIA allow
+adb shell appops set --uid io.github.mbanucu.a11yprobe PROJECT_MEDIA allow
 adb shell am start -n io.github.mbanucu.a11yprobe/io.github.mbanucu.screenstream.ScreenStreamActivity
 # Or let the probe accept the system dialog itself, as a screen reader would:
 # with the probe enabled, start the same activity and it clicks "Start".
@@ -264,34 +265,23 @@ behind gets the newest frame and older ones are dropped — `frames_skipped` in
 disconnected after two seconds. That is the trade a raw stream makes: the screen
 never waits for a slow reader, and memory stays in a pool of three frames.
 
-An app in this process can attach without a socket: the pixel watch does, which is
-what `STREAM=1 bash samples/e2e.sh` turns on. Every pixel check then judges every
-changed frame instead of a screenshot every 333 ms, and the frame number and time
-in its answer are the source's — the same numbers a consumer on the socket sees,
-so `bash test/harness.sh capture frames --event pixel:tui-blink:pass` still points at
-the right picture in the recording. It also judges the screen it starts on, once,
-from a screenshot: a stream says what changed, and a check that begins while the
-app is already drawn (a caret that does not blink) would otherwise have nothing to
-look at. That first frame carries the number of the last frame the source sent,
-which is still what the display shows. A capture started this way is stopped with
-`am start -n io.github.mbanucu.a11yprobe/io.github.mbanucu.screenstream.ScreenStreamActivity --ez stop true`;
-the app-op can then go back to `default`. A tap holds the same frame as the sockets (the
-buffer goes back to the pool when the last holder lets go), so a watch and a
-consumer can read at once; `taps` in `files/screenstream.txt` counts them. The default
-run does not start the stream, because the screenshots need no screen-capture
-consent and the stream does.
+An app in this process can attach without a socket: the pixel watch does. In a
+recorded run it judges every changed frame instead of a screenshot every 333 ms,
+and the frame number and time in its answer are the source's — the same numbers a
+consumer on the socket sees, and the same device clock the recording's sidecar
+uses. It also judges the screen it starts on, once, from a screenshot: a stream
+says what changed, and a check that begins while the app is already drawn (a caret
+that does not blink) would otherwise have nothing to look at. That first frame
+carries the number of the last frame the source sent, which is still what the
+display shows. A tap holds the same frame as the sockets (the buffer goes back to
+the pool when the last holder lets go), so a watch and a consumer can read at
+once; `taps` in `files/screenstream.txt` counts them.
 
-`VIDEO=1 STREAM=1 bash samples/e2e.sh` (or `--video`, which turns the stream on
-itself) records the run from those same frames instead of `screenrecord`'s own
-capture, into `samples/out/video.mp4`. The file's frame numbers are not the
-stream's — it starts wherever the capture was, and drops frames the encoder was
-busy for — but its times are, and `files/screenstream.txt` says what the file's
-zero is (`recording_from_ns`), so the suite knows where a check's frame is in it.
-It checks that the file reaches the last frame a check passed on, that the phone's
-own frame count is the one `ffprobe` reads, and prints how far into the video the
-last pass was. On a full run that is 390 frames over 137 s from 1248 changed
-frames, so this recording is evidence of what was on the stream rather than a
-smooth video: `capture.py`'s is the smooth one.
+The suite owns the one capture: it sets the `PROJECT_MEDIA` app-op, starts
+`ScreenStreamActivity`, and then records the MP4 and the UI stream through the
+embedded control provider. A refusal to start is a failed run, not a quiet fall
+back to another recorder. `--no-record` is the explicit opt-in to skip the whole
+path and let the pixel checks use screenshots again.
 
 ## The end-to-end suite
 
@@ -312,50 +302,49 @@ port.
 
 ### The recording
 
-A run is recorded once, from the first check to the last, into
-`samples/out/capture/recording.mp4`, and every check writes an event beside it.
-No screenshot is taken during a run at all: the pixel checks watch the screen on
-the device (below), and a frame is pulled out of the video when somebody asks for
-one.
+A run is recorded once, from the first check to the last, into one directory:
+`E2E_RUN_DIR`, default `samples/out/run-<UTC>`. It holds:
+
+| file | what it is |
+|---|---|
+| `screen.mp4` | the MP4 the embedded screenstream recorded |
+| `screen.frames.csv` | one row per written frame: number, pts_ms, device_ns |
+| `ui/index.csv`, `ui/events.ndjson`, `ui/actions.jsonl` | the UI recording and the gestures `ui_sequence` dispatched |
+| `ui/ui-NNNNN.json` | the snapshot written for each row |
+| `marks.tsv` | every check mark and pixel pass with its `device_ns` |
+| `run.json` | `source=screenstream`, its version, the serial, the file and the checks |
+| `checks.csv` | check, start/end `device_ns`, nearest recorded frame, outcome |
+| `frames/<check>.png` | the picture of each failed check, extracted with ffmpeg |
 
 ```bash
-bash test/harness.sh capture show                      # every event, and its frame
-bash test/harness.sh capture frames --event check:tui-blink:end --out samples/out/frames
-bash test/harness.sh capture frames --at 12.5,40 --out samples/out/frames
-bash test/harness.sh capture frames --all --out samples/out/frames
+python3 samples/e2e-run.py show  --dir samples/out/run-20260101T120000Z
+python3 samples/e2e-run.py frame --dir samples/out/run-... --check tui-blink
+python3 samples/e2e-run.py frame --dir samples/out/run-... --at 1234567890123
 ```
 
-A failed check's frames are extracted at the end of the run by themselves, into
-`samples/out/frames/`, because a failure is when a picture is worth having.
-
-The mapping is exact rather than approximate: `screenrecord` writes the device
-monotonic presentation time of every frame into a metadata track beside the video
-(`writeWinscopeMetadata`), and `capture.py` reads that track out of the MP4
-and pairs it with the container's pts. An event becomes the last frame presented
-at or before it, which is the picture that was on screen. Nothing is assumed
-about the frame rate: `screenrecord` writes a frame only when the screen changes,
-so a still screen is a long gap and not a missing frame. The video is kept exactly
-as `screenrecord` wrote it: its metadata track carries the frame times, so the
-recording explains its own timing and nothing has to be remuxed. The one measured
-number is the offset between this machine's clock and the device's, sampled at the
-start and the end; on this phone the samples agree to 2-8 ms with a 20-28 ms round
-trip, a frame being 33 ms at 30 fps.
+The mapping is a lookup rather than an approximation. Every check mark is a
+`ui_marker` control call: it reads the screen now and answers `device_ns`, so the
+mark is on the device's clock and the same call writes a CLOCK row into the UI
+index. A pixel pass is the screenstream frame's `ts_ns`, which is that same
+clock. The MP4's sidecar carries the device time of every written frame, so the
+nearest row is the picture that was on screen; nothing samples an offset between
+this machine's clock and the phone's. A recording that ends before a pixel pass
+is a failed run: a check passed on a frame the file does not contain. A failed
+check's picture is extracted into `frames/` at the end of the run, because a
+failure is when a picture is worth having.
 
 The pixel checks do not read this video, and no pixels cross adb to make them
-pass. The probe takes the frames itself - a screenshot through the accessibility
-API, or, with `STREAM=1`, the stream's own frames - numbers only the ones where
-the screen changed, counts their pixels on the phone, and answers with the frame
-number and the device time of the first frame that held what the check asked for. Both are on the phone's clock, so the pass is
-also an event — `pixel:colour:pass` — that `frames` takes out of the recording
-with no clock offset in the way. What crosses the wire is the answer, a few lines
-of text, not a 1440x3200 PNG. A watch only evaluates frames of the app under
-test, so a colour left on screen by the previous check cannot pass the next one.
+pass. The probe subscribes to the same stream the recorder copies, numbers only
+the frames where the screen changed, counts their pixels on the phone, and
+answers with the frame number and device time of the first frame that held what
+the check asked for. What crosses the wire is the answer, a few lines of text,
+not a 1440x3200 PNG. A watch only evaluates frames of the app under test, so a
+colour left on screen by the previous check cannot pass the next one. A recorded
+run that passes a pixel check on the screenshot path is a failure, so the stream
+cannot silently be skipped.
 
-The video stays on the device (`/data/local/tmp/suite-capture.mp4`) until the run
-is over: `stop` interrupts the recorder, waits for it to exit so the file is
-finalized, and only then pulls it — 21 MB in about 0.2 s over adb. A whole `stop`
-is about 1.4 s. A recording costs about 19 s on a 121 s suite, and 13 s of that is
-traced to individual checks, where the encoder shares the device's CPU;
+`stop` ends the UI recording and the capture, waits for the MP4's last fragment
+and its sidecar, and only then pulls everything into the run directory.
 `--no-record` is the fast path for a run that only needs the verdict.
 
 ### What a run prints

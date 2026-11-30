@@ -9,7 +9,7 @@
 #
 #   bash ci/emulator-e2e.sh --preflight   # only the fail-closed device checks
 #   bash ci/emulator-e2e.sh               # full run (installs Termux + both APKs)
-#   bash ci/emulator-e2e.sh --no-record   # accepted for symmetry; recording is off
+#   bash ci/emulator-e2e.sh --no-record   # explicit fast path, no video or UI files
 #
 # This is x86_64 compatibility coverage, not the verified target: the release
 # gate stays the self-hosted aarch64 device run. The SoC, DokeOS, camera, Wi-Fi
@@ -17,9 +17,10 @@
 # a non-x86_64 ABI, the wrong display profile, a missing Termux or exit 77 from
 # samples/e2e.sh fails the run; a skip is never green.
 #
-# Artifacts (logs, the suite's output, a screenshot and logcat on failure) are
-# written under $EMULATOR_OUT (default: out/emulator) and uploaded by the
-# workflow. The AVD itself is disposable, so nothing here repairs the host.
+# Artifacts (logs, the suite's output, logcat, and the run directory with the
+# MP4, UI recording and check-to-frame map) are written under $EMULATOR_OUT
+# (default: out/emulator) and uploaded by the workflow. The AVD itself is
+# disposable, so nothing here repairs the host.
 
 set -Eeuo pipefail
 
@@ -76,6 +77,7 @@ MODE=run
 SERIAL_ARG=""
 BUILD=1
 PROVISION=1
+RECORD=1
 ONLY=""
 APP_APK="$APP_APK_DEFAULT"
 PROBE_APK=""
@@ -95,6 +97,7 @@ Usage: bash ci/emulator-e2e.sh [options]
   --apk PATH         app APK (default: samples/out/native-terminal.apk)
   --no-build         use the APKs already on disk
   --no-provision     do not install Termux, the app or the probe
+  --no-record        skip the run directory (MP4, UI files, check map)
   -h, --help         print this help
 
 Environment:
@@ -707,19 +710,23 @@ install_apps() {
 # --- the suite ------------------------------------------------------------------
 
 run_suite() {
-    local -a cmd=(bash "$SUITE" --no-record)
+    local -a cmd=(bash "$SUITE")
+    [ "$RECORD" = 1 ] || cmd+=(--no-record)
     [ -n "$ONLY" ] && cmd+=(--only "$ONLY")
 
     # samples/e2e.sh uses `"$ADB"` as a single word under `timeout` (and `$ADB`
     # unquoted elsewhere). A serial belongs in ANDROID_SERIAL, which adb honours;
     # "adb -s emulator-5554" here would make `timeout` look for a program of that
     # name, and every await would fail in milliseconds with its error redirected
-    # away. STREAM and VIDEO are pinned off: `--no-record` already drops the
-    # video, and the hosted AVD has no proven screen-capture app-op or encoder.
-    log "running $SUITE --no-record"
+    # away. E2E_RUN_DIR puts the one run directory under the artifact root: the
+    # MP4, its sidecar, the UI recording, run.json and checks.csv. The suite's
+    # capture is the embedded screenstream one, so this is also the emulator's
+    # proof that the projection, encoder and UI service work on the AVD.
+    log "running $SUITE$([ "$RECORD" = 1 ] && printf ' (recorded)' || printf ' --no-record')"
     local status grid
     set +e
-    ADB=adb ANDROID_SERIAL="$SERIAL" STREAM=0 VIDEO=0 "${cmd[@]}" 2>&1 | tee "$OUT/e2e.txt"
+    ADB=adb ANDROID_SERIAL="$SERIAL" E2E_RUN_DIR="$OUT/run" \
+        "${cmd[@]}" 2>&1 | tee "$OUT/e2e.txt"
     status=${PIPESTATUS[0]}
     set -e
     # The grid belongs in the log whether the suite passed or not: the row reads,
@@ -774,15 +781,8 @@ finish() {
         else
             adb -s "$SERIAL" logcat -d > "$OUT/logcat.txt" 2>&1 || true
         fi
-        if [ "$status" -ne 0 ]; then
-            # The suite's pixel checks read the device's own screenshots, so this
-            # is the one picture of a failure that is kept as an artifact.
-            if command -v timeout >/dev/null 2>&1; then
-                timeout 20 adb -s "$SERIAL" exec-out screencap -p > "$OUT/screenshot.png" 2>/dev/null || true
-            else
-                adb -s "$SERIAL" exec-out screencap -p > "$OUT/screenshot.png" 2>/dev/null || true
-            fi
-        fi
+        # No separate screenshot: the run directory already carries each failed
+        # check's picture, extracted from the screenstream MP4 by e2e-run.py.
     fi
     if [ "$status" -ne 0 ]; then
         printf 'emulator e2e: failed (exit %s); artifacts are in %s\n' \
@@ -821,7 +821,7 @@ parse_args() {
             --apk=*) APP_APK=${1#*=} ;;
             --no-build) BUILD=0 ;;
             --no-provision) PROVISION=0 ;;
-            --no-record) ;; # recording is off by default
+            --no-record) RECORD=0 ;;
             -h|--help) usage; exit 0 ;;
             *) die "unknown argument: $1 (try --help)" ;;
         esac

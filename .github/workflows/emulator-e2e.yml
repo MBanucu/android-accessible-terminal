@@ -153,6 +153,5 @@ jobs:
           path: |
             out/emulator/
             samples/out/device-state.txt
-            samples/out/frames/
           if-no-files-found: warn
           retention-days: 7

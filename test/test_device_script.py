@@ -94,7 +94,7 @@ class DeviceWrapperTests(unittest.TestCase):
         proc = self.run_wrapper("--", "--only", "tui-echo")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         calls = self.calls()
-        self.assertIn("suite:--no-record --only tui-echo serial=192.0.2.7:5555", calls)
+        self.assertIn("suite:--only tui-echo serial=192.0.2.7:5555", calls)
         self.assertEqual(sum("--restore" in call for call in calls), 1)
 
     def test_a_failed_suite_still_restores(self) -> None:

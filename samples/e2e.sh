@@ -5,26 +5,30 @@
 # here taps a coordinate or types with `input text`.
 #
 #   bash samples/build.sh all             # builds both APKs, then run this suite
-#   bash samples/e2e.sh                   # the fast checks (APKs already installed)
+#   bash samples/e2e.sh                   # the checks, recorded
 #   bash samples/e2e.sh --only tui-echo   # just one check
 #   bash samples/e2e.sh --only pty,tui-bg # several checks, one install
 #   bash samples/e2e.sh --list            # the check names
 #   bash samples/e2e.sh --quiet           # failures and the summary only
 #   bash samples/e2e.sh --no-record       # the fast path, no screen recording
-#   STREAM=1 bash samples/e2e.sh          # pixel checks read the screen stream
-#   VIDEO=1 STREAM=1 bash samples/e2e.sh  # and the run is recorded from its frames
 #   bash samples/e2e.sh --restore         # put back what a dead run left changed
 #
-# The run is recorded unless --no-record is given: one video for the whole suite
-# in samples/out/capture/, an event per check beside it, and no screenshot taken
-# during the run at all. `bash test/harness.sh capture show` lists the moments
-# and `frames` extracts one when asked; a failed check's frames are extracted
-# at the end, into samples/out/frames/.
+# Every run is recorded with the screenstream library embedded in the probe: its
+# one MediaProjection supplies the pixel checks, the MP4 and the UI recording, so
+# there is no second capture path and no platform-recorder fallback. The run
+# directory (E2E_RUN_DIR, default samples/out/run-<UTC>) holds screen.mp4, its
+# screen.frames.csv sidecar, the UI index/events/actions, run.json and
+# checks.csv, which maps every check to the recorded frames around it. A failed
+# check's picture is extracted into frames/ beside them.
 #
-# The probe service is enabled for the run, and the accessibility settings are
-# put back the way they were found - even when a check fails or the run is
-# interrupted. The display's size is never changed: a window is resized through
-# the app itself.
+#   python3 samples/e2e-run.py show --dir samples/out/run-...
+#   python3 samples/e2e-run.py frame --dir samples/out/run-... --check tui-blink
+#
+# --no-record is the explicit opt-in to skip all of that. The probe service and
+# the embedded stream's UI service are enabled for the run, and the
+# accessibility settings are put back the way they were found - even when a
+# check fails or the run is interrupted. The display's size is never changed: a
+# window is resized through the app itself.
 set -u
 
 ADB=${ADB:-adb}
@@ -34,12 +38,25 @@ PROBE=io.github.mbanucu.a11yprobe
 # samples.a11yprobe app id is only named here so --restore can remove it from a
 # phone that still has the one-release compatibility APK enabled.
 PROBE_LEGACY=io.github.mbanucu.samples.a11yprobe
+# The embedded stream's UI service is a second AccessibilityService. It is
+# enabled for a run with the probe and removed by --restore like it: the UI
+# recording and the selection gestures are what it provides.
+PROBE_UI_SERVICE=$PROBE/io.github.mbanucu.screenstream.ui.UiService
+PROBE_LEGACY_UI_SERVICE=$PROBE_LEGACY/io.github.mbanucu.screenstream.ui.UiService
 # The probe's synchronous surface. `content call` answers in the call and still
 # writes the named file, which is the one round trip the helpers below want. A
 # few commands (wait, set_text, click) are still sent as broadcasts here because
 # they are armed before an action in the same adb shell; the mapping is in
 # a11y-probe/README.md#migration-from-the-broadcast.
 PROBE_CONTROL=content://$PROBE.control
+# The stream's control surface, embedded in the probe. It is deliberately not
+# the published authority (io.github.mbanucu.screenstream.control): the probe is
+# a different app and must not collide with an installed screenstream app.
+STREAM_CONTROL=content://$PROBE.screenstream
+# The embedded dependency's release, not the probe's version. a11y-probe/build.sh
+# pins the same number; a run that overrode one without the other names the file
+# it recorded with in run.json.
+STREAM_VERSION=${SCREENSTREAM_VERSION:-0.5.1}
 PROBE_VERSION=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' \
     "$(cd "$(dirname "$0")" && pwd)/../a11y-probe/AndroidManifest.xml" | head -n 1)
 # The stream is its own repository and its own package; the probe only depends on
@@ -54,33 +71,23 @@ LIST_ONLY=0
 QUIET=0
 ONLY=""
 # The run is recorded from the first check to the last unless --no-record is
-# given: one video, plus an event per check, and no screenshot taken during the
-# run at all. `capture.py` maps an event to the frame that was on screen then
-# and extracts it when somebody asks for it.
+# given. There is one source: the screenstream capture the probe owns. The pixel
+# checks subscribe to it, the MP4 is its recording, and the UI recording comes
+# from the same app. A capture that does not start fails the run; a fallback to
+# another recorder is not a mode.
 RECORD=1
-# STREAM=1 (or --stream) starts the screenstream module's source once and lets
-# every pixel check read it: the checks then see every changed frame instead of
-# three screenshots a second. Off by default, because it needs the screen-capture
-# permission, which the screenshots path does not.
-STREAM=${STREAM:-0}
-# VIDEO=1 (or --video, which also turns the stream on) records the run from the
-# frames the stream carried, instead of screenrecord's own capture: the frames a
-# pixel check is shown are then the frames of the file, by number. It needs the
-# same permission the stream does, so it is off by default as well.
-VIDEO=${VIDEO:-0}
-VIDEO_PATH=""
+# Set only after ui_record answered 0, so a mark is never written for a run that
+# is not writing a UI recording.
+UI_RECORD=0
+CAPTURE_STARTED=0
+RECORDING_PATH=""
 FAILED_CHECKS=""
 case "${1:-}" in
     --restore) RESTORE_ONLY=1 ;;
     --list) LIST_ONLY=1 ;;
     --quiet) QUIET=1 ;;
     --only) ONLY=${2:-} ;;
-    --record) RECORD=1 ;;
     --no-record) RECORD=0 ;;
-    --stream) STREAM=1 ;;
-    --no-stream) STREAM=0 ;;
-    --video) VIDEO=1; STREAM=1 ;;
-    --no-video) VIDEO=0 ;;
 esac
 # A comma is how a shell user usually writes a list; spaces are how the loop reads it.
 ONLY=${ONLY//,/ }
@@ -104,57 +111,214 @@ bad() { say "FAIL $*"; FAIL=1; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 device() { $ADB "$@"; }
 
 # --- the recording ------------------------------------------------------------
-# One video for the run and an event beside every moment worth seeing again. An
-# event costs no adb call: it is written on this side, and `capture.py` pairs
-# this machine's clock with the device's at the start and at the end, so a moment
-# becomes the frame that was on screen at that moment. No screenshot is taken
-# while the checks run; `bash test/harness.sh capture frames` takes one out of
-# the recording when somebody asks for it.
-capture_py() { bash "$here/../test/harness.sh" capture "$@" --dir "$CAPTURE_DIR"; }
-mark() { [ "$RECORD" = 1 ] || return 0; capture_py event "$@" >/dev/null 2>&1 || true; }
-
-start_recording() {
-    [ "$RECORD" = 1 ] || return 0
-    if ! command -v ffmpeg >/dev/null; then
-        say "recording: skipped, there is no ffmpeg to read it with later"
-        RECORD=0
-        return 0
-    fi
-    rm -rf "$CAPTURE_DIR"
-    # CAPTURE_SIZE/CAPTURE_BIT_RATE are for a run that would rather be quick than
-    # sharp: the frames are for looking at, while the checks watch the pixels
-    # themselves, on the device.
-    if capture_py start ${CAPTURE_SIZE:+--size "$CAPTURE_SIZE"} \
-            ${CAPTURE_BIT_RATE:+--bit-rate "$CAPTURE_BIT_RATE"} >/dev/null 2>&1; then
-        say "recording: $CAPTURE_DIR"
-    else
-        say "recording: could not start; the checks run without it"
-        RECORD=0
-    fi
+# The probe embeds the screenstream library, and its one MediaProjection is the
+# suite's only screen source: the pixel watches subscribe to it, the MP4 is its
+# recording, and the UI stream records the snapshots, events and actions. There
+# is no second capture path and no platform-recorder fallback.
+#
+# A reply is the provider's Bundle; `stream_field` reads one `key=value` line out
+# of its data and `reply_ok` reads the outer code. Every mark is a control call,
+# so its device time is the reply's `device_ns` rather than this machine's clock.
+# `content call` prints Result: Bundle[{code=N, data=<body>}], and the body's
+# first field shares that line with the Bundle wrapper. Strip the wrapper from
+# the first and last line before reading a field, so `ui=on` and `state=` work on
+# the first body line as well as on the rest.
+stream_field() {
+    printf '%s\n' "$1" \
+        | sed -e 's/\\n/\n/g' -e '1s/^.* data=//' -e '$s/}]$//' \
+        | sed -n "s/^$2=//p" | tail -1
+}
+reply_code() { printf '%s\n' "$1" | grep -o 'code=[0-9][0-9]*' | head -1 | cut -d= -f2; }
+stream_call() { # method [name:type:value]...
+    local method=$1
+    shift
+    local args=""
+    local extra
+    for extra in "$@"; do
+        # A ui_sequence script is one argument with spaces; the device shell
+        # would split it unless it is quoted for that shell. The scripts here
+        # have no single quote.
+        args="$args --extra '$extra'"
+    done
+    device shell "content call --uri $STREAM_CONTROL --method $method$args" 2>/dev/null
 }
 
-# The last thing the run does. A failure is exactly when a frame is worth
-# pulling out, so those are extracted here and nothing else is: what a screenshot
-# is for is the check that did not pass.
-stop_recording() {
-    [ "$RECORD" = 1 ] || return 0
-    # Nothing was started: no device, or a run that died before the install.
-    [ -f "$CAPTURE_DIR/capture.json" ] || return 0
-    local summary name
-    if summary=$(capture_py stop 2>&1); then
-        printf '%s\n' "$summary" | sed 's/^/  /'
-    else
-        say "recording: ${summary:-stop failed}"
-        RECORD=0
-        return 0
-    fi
-    for name in $FAILED_CHECKS; do
-        capture_py frames --event "check:$name:failed" --out "$here/out/frames" \
-            >/dev/null 2>&1 || true
+# Waits for a capture state, using the control reply rather than the status file:
+# same round trip, and the reply also names the file when recording.
+await_stream_state() { # state seconds
+    local want=$1 seconds=${2:-20} i=0 reply state
+    while [ "$i" -lt $((seconds * 10)) ]; do
+        reply=$(stream_call status)
+        state=$(stream_field "$reply" state)
+        [ "$state" = "$want" ] && { printf '%s\n' "$reply"; return 0; }
+        sleep 0.1
+        i=$((i + 1))
     done
-    [ -n "$FAILED_CHECKS" ] \
-        && say "  frames of the failures: $here/out/frames" \
-        && say "  every moment: bash test/harness.sh capture show --dir $CAPTURE_DIR"
+    return 1
+}
+
+start_capture() {
+    [ "$RECORD" = 1 ] || return 0
+    # A run that died before its trap can leave the capture (and a recording)
+    # running; stop it first so this run's MP4 starts at this run's first frame.
+    stream_call stop >/dev/null 2>&1 || true
+    # The app-op is the headless route; --uid is what the platform checks. A
+    # build that ignores it still shows the dialog, which the probe's own
+    # accessibility service accepts (and says so in actions.txt).
+    device shell "appops set --uid $PROBE PROJECT_MEDIA allow" >/dev/null 2>&1 || true
+    device shell "am start -n $PROBE/$STREAM_ACTIVITY" >/dev/null 2>&1
+    if ! await_stream_state streaming 20 >/dev/null; then
+        say "screenstream: the capture did not reach streaming"
+        return 1
+    fi
+    CAPTURE_STARTED=1
+    return 0
+}
+
+# A mark's device time is a control reply, never this machine's clock: ui_marker
+# reads the screen now and writes the CLOCK row into the UI recording, so the
+# mark joins index.csv as well as the MP4. A window that has not settled yet is
+# retried; a failure names the mark instead of silently writing a bad picture.
+mark() { # name
+    [ "$RECORD" = 1 ] || return 0
+    [ "$UI_RECORD" = 1 ] || return 0
+    local name=$1 reply ns attempt=0
+    while [ "$attempt" -lt 4 ]; do
+        attempt=$((attempt + 1))
+        reply=$(stream_call ui_marker)
+        ns=$(stream_field "$reply" device_ns)
+        case "$ns" in
+            ''|*[!0-9]*) sleep 0.1 ;;
+            *)
+                printf '%s\t%s\n' "$name" "$ns" >> "$MARKS"
+                return 0
+                ;;
+        esac
+    done
+    say "WARNING: no device_ns for $name; the check-to-frame map will leave it out"
+    return 1
+}
+
+# A pixel pass already has the device time of the frame it passed on: the
+# screenstream frame's ts_ns. It is the same clock as the recording's rows, so it
+# needs no marker call and no offset.
+mark_frame() { # name device_ns
+    [ "$RECORD" = 1 ] || return 0
+    local name=$1 ns=$2
+    case "$ns" in
+        ''|*[!0-9]*) return 0 ;;
+    esac
+    printf '%s\t%s\n' "$name" "$ns" >> "$MARKS"
+}
+
+start_recording() {
+    [ "$CAPTURE_STARTED" = 1 ] || return 0
+    local reply path attempt=0
+    reply=$(stream_call record)
+    if [ "$(reply_code "$reply")" != 0 ]; then
+        say "recording: could not start the MP4 ($(stream_field "$reply" error))"
+        return 1
+    fi
+    # `record` answers with the live report, so the file is already named. It is
+    # polled through `status` if not: `recording` would stop the recording it is
+    # meant to confirm.
+    path=$(stream_field "$reply" recording)
+    while { [ -z "$path" ] || [ "$path" = - ]; } && [ "$attempt" -lt 50 ]; do
+        sleep 0.1
+        attempt=$((attempt + 1))
+        reply=$(stream_call status)
+        path=$(stream_field "$reply" recording)
+    done
+    if [ -z "$path" ] || [ "$path" = - ]; then
+        say "recording: the capture is live but never named a file"
+        return 1
+    fi
+    RECORDING_PATH=$path
+    say "recording: the run to $RUN_DIR (device: $RECORDING_PATH)"
+}
+
+# Starts the UI recording in <external files>/ui. It is a separate grant from the
+# projection: the embedded UiService, enabled with the probe for this run. The
+# recorder writes index.csv, events.ndjson, actions.jsonl and one snapshot file
+# per row, and every mark adds a CLOCK row to the same index.
+start_ui_record() {
+    [ "$CAPTURE_STARTED" = 1 ] || return 0
+    local reply state attempt=0
+    while [ "$attempt" -lt 150 ]; do
+        reply=$(stream_call ui_status)
+        state=$(stream_field "$reply" ui)
+        [ "$state" = on ] && break
+        sleep 0.1
+        attempt=$((attempt + 1))
+    done
+    if [ "$state" != on ]; then
+        say "ui record: the embedded UiService is not bound (ui=${state:-unknown})"
+        return 1
+    fi
+    stream_call ui_clear >/dev/null 2>&1 || true
+    reply=$(stream_call ui_record "record:b:true")
+    if [ "$(reply_code "$reply")" != 0 ]; then
+        say "ui record: could not start ($(stream_field "$reply" why))"
+        return 1
+    fi
+    UI_RECORD=1
+    say "ui record: $PROBE_FILES/ui"
+}
+
+# The last thing the run does, and what an interrupted run's trap does too: end
+# the UI recording, stop the capture (which finalises the MP4 and its sidecar),
+# pull all of it into the one run directory, and write run.json/checks.csv. A
+# failure to pull is a failed run: the checks may have passed, but the record the
+# issue is about would be missing.
+stop_recording() {
+    [ "$CAPTURE_STARTED" = 1 ] || return 0
+    local reply path sidecar serial
+    if [ "$UI_RECORD" = 1 ]; then
+        stream_call ui_record "off:b:true" >/dev/null 2>&1 || true
+        UI_RECORD=0
+    fi
+    reply=$(stream_call stop)
+    path=$(stream_field "$reply" recording_file)
+    [ -n "$path" ] || path=$(stream_field "$reply" recording)
+    [ -n "$path" ] || path=$RECORDING_PATH
+    case "$path" in ''|-) path="" ;; esac
+    CAPTURE_STARTED=0
+    mkdir -p "$RUN_DIR"
+    # E2E_RUN_DIR can be a reused path (the emulator job uses one): never let a
+    # previous run's file stand in for one this run failed to pull.
+    rm -f "$RUN_DIR/screen.mp4" "$RUN_DIR/screen.frames.csv" \
+        "$RUN_DIR/run.json" "$RUN_DIR/checks.csv"
+    if [ -n "$path" ]; then
+        sidecar=$path
+        case "$sidecar" in
+            *.mp4) sidecar=${sidecar%.mp4}.frames.csv ;;
+            *) sidecar=$sidecar.frames.csv ;;
+        esac
+        if $ADB pull "$path" "$RUN_DIR/screen.mp4" >/dev/null 2>&1; then
+            say "recording: $RUN_DIR/screen.mp4"
+        else
+            bad "recording: could not pull $path off the device"
+        fi
+        $ADB pull "$sidecar" "$RUN_DIR/screen.frames.csv" >/dev/null 2>&1 \
+            || say "recording: no frame sidecar at $sidecar"
+    else
+        bad "recording: the capture never named the MP4 it wrote"
+    fi
+    rm -rf "$RUN_DIR/ui"
+    if $ADB pull "$PROBE_FILES/ui" "$RUN_DIR/ui" >/dev/null 2>&1; then
+        say "ui record: $RUN_DIR/ui"
+    else
+        say "ui record: no UI directory on the device"
+    fi
+    reset_media_appop
+    serial=${ANDROID_SERIAL:-$(device get-serialno 2>/dev/null | tr -d '\r')}
+    if command -v python3 >/dev/null; then
+        python3 "$here/e2e-run.py" manifest --dir "$RUN_DIR" \
+            --version "$STREAM_VERSION" --package "$PROBE" --serial "$serial" \
+            --started "$RUN_STARTED" || FAIL=1
+    else
+        bad "recording: no python3 to write run.json"
+    fi
     RECORD=0
 }
 
@@ -185,12 +349,14 @@ ensure_device() {
 # (which resized the display) is still repaired; this suite never changes it.
 
 here=$(cd "$(dirname "$0")" && pwd)
-CAPTURE_DIR=$here/out/capture
-VIDEO_OUT=$here/out/video.mp4
-# Every frame a check was shown, as "frame ts", written by watch_answer. A file
-# rather than a variable because the answers are read inside command
-# substitutions, and a subshell's assignment would be lost.
-WATCHED=$here/out/watched.txt
+# One directory for the whole run: the MP4, its frame sidecar, the UI recording,
+# run.json, checks.csv and the pictures of failed checks. E2E_RUN_DIR makes it
+# deterministic for CI; the default is timestamped so two runs never mix.
+RUN_STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+RUN_DIR=${E2E_RUN_DIR:-$here/out/run-$RUN_STAMP}
+# name<TAB>device_ns, appended by mark and mark_frame. A file because marks are
+# written inside command substitutions, where a shell assignment would be lost.
+MARKS=$RUN_DIR/marks.tsv
 STATE_FILE=$here/out/device-state.txt
 RUN_STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 TIMING_LOG=$here/out/e2e-timings.log
@@ -200,6 +366,16 @@ TIMING_LOG=$here/out/e2e-timings.log
 KEPT_EVIDENCE=/sdcard/e2e-evidence.txt
 # --list exits before the install, so the output directory may not exist yet.
 mkdir -p "$here/out"
+if [ "$RECORD" = 1 ] && [ "$LIST_ONLY" != 1 ] && [ "$RESTORE_ONLY" != 1 ]; then
+    mkdir -p "$RUN_DIR"
+    # E2E_RUN_DIR can be a fixed path (the emulator job names one); a run that
+    # fails before its capture starts must not leave the previous run's files to
+    # be uploaded as this one's.
+    rm -f "$RUN_DIR/screen.mp4" "$RUN_DIR/screen.frames.csv" \
+        "$RUN_DIR/run.json" "$RUN_DIR/checks.csv" "$MARKS"
+    rm -rf "$RUN_DIR/ui" "$RUN_DIR/frames"
+    : > "$MARKS"
+fi
 : > "$TIMING_LOG"
 if [ "$LIST_ONLY" != 1 ]; then
     device shell ": > '$KEPT_EVIDENCE'" >/dev/null 2>&1 || true
@@ -279,6 +455,9 @@ state_is_restored() {
 put_device_back() {
     local attempt
     for attempt in 1 2 3 4 5; do
+        # A run that failed before it started recording still set the projection
+        # app-op; the saved state is the promise that it goes back.
+        reset_media_appop
         restore_display
         put_secure_setting enabled_accessibility_services "$SAVED_SERVICES"
         put_secure_setting accessibility_enabled "$SAVED_ACCESSIBILITY"
@@ -307,10 +486,18 @@ recover_previous_run() {
 
 # `--restore`: put back what a dead run saved, or, with nothing saved, undo the
 # change this suite makes to a phone it knows nothing about.
+# The projection app-op is a change this run made; default is what the phone
+# asked before. The capture itself is stopped through the control surface, which
+# keeps the probe's accessibility bindings up for the next run.
+reset_media_appop() {
+    device shell "appops set --uid $PROBE PROJECT_MEDIA default" >/dev/null 2>&1 || true
+}
+
 restore_only() {
-    # A run that died before its trap may have left the recorder holding the
-    # display, which would make the next recording start with nothing to show.
-    device shell pkill -INT screenrecord >/dev/null 2>&1 || true
+    # A run killed outright may have left the embedded capture holding the
+    # display; end it before the app-op goes back to default.
+    stream_call stop >/dev/null 2>&1 || true
+    reset_media_appop
     if ! device get-state >/dev/null 2>&1; then
         say "no device reachable (adb get-state failed)"
         return 1
@@ -328,9 +515,11 @@ restore_only() {
     services=$(read_secure_setting enabled_accessibility_services)
     case "$services" in
         ''|null) ;;
-        *"$PROBE/.ProbeService"*|*"$PROBE_LEGACY/.ProbeService"*)
+        *"$PROBE/.ProbeService"*|*"$PROBE_LEGACY/.ProbeService"*|\
+        *"$PROBE_UI_SERVICE"*|*"$PROBE_LEGACY_UI_SERVICE"*)
             remaining=$(printf '%s' "$services" | tr ':' '\n' \
                 | grep -vxF -e "$PROBE/.ProbeService" -e "$PROBE_LEGACY/.ProbeService" \
+                    -e "$PROBE_UI_SERVICE" -e "$PROBE_LEGACY_UI_SERVICE" \
                 | tr '\n' ' ')
             remaining=${remaining% }
             remaining=${remaining// /:}
@@ -347,14 +536,18 @@ restore_only() {
     return 0
 }
 
-# Enables the probe without switching off a reader the owner already had on.
+# Enables the probe and the embedded UI service without switching off a reader
+# the owner already had on. Appended one at a time and only when absent, so the
+# colon-separated list has neither duplicates nor an empty entry.
 enable_probe() {
-    local services=$SAVED_SERVICES
-    case "$services" in
-        ''|null) services="$PROBE/.ProbeService" ;;
-        *"$PROBE/.ProbeService"*) ;;
-        *) services="$services:$PROBE/.ProbeService" ;;
-    esac
+    local services=$SAVED_SERVICES service
+    for service in "$PROBE/.ProbeService" "$PROBE_UI_SERVICE"; do
+        case "$services" in
+            ''|null) services=$service ;;
+            *"$service"*) ;;
+            *) services="$services:$service" ;;
+        esac
+    done
     device shell settings put secure enabled_accessibility_services "$services" >/dev/null
     device shell settings put secure accessibility_enabled 1 >/dev/null
 }
@@ -369,9 +562,10 @@ probe_file() { device shell "cat $PROBE_FILES/$1.txt" 2>/dev/null; }
 # takes the screenshot itself now: the frame, its number and the device's time
 # for it never leave the phone. Only frames where the screen changed are
 # numbered, and a check passes on the first one that holds what it asked for.
-# With STREAM=1 the frames come from the probe's stream instead - every changed
-# frame at the rate the screen changes, not a screenshot every 333 ms - and the
-# numbers and times a check reports are the source's own.
+# While a run is recorded the frames come from the embedded screenstream capture
+# - every changed frame at the rate the screen changes, not a screenshot every
+# 333 ms - and the numbers and times a check reports are the source's own. A pass
+# on screenshots in a recorded run is a failure, not a quieter success.
 watch_pixels() { # name extras...
     local name=$1
     shift
@@ -380,11 +574,11 @@ watch_pixels() { # name extras...
 }
 
 # The watch's answer, once it has one: polled on the device like `await`, so a
-# hit costs one round trip. A pass is marked with the device time of its frame,
-# which is the clock the recording's frames carry, so `capture.py frames
-# --event pixel:NAME:pass` is that exact frame out of the video.
+# hit costs one round trip. A pass is marked with the device time of its frame;
+# that ts_ns is the screenstream frame clock, the same clock the recording's
+# sidecar rows carry, so the check-to-frame map is a lookup, not an offset.
 watch_answer() { # name seconds
-    local name=$1 seconds=${2:-20} answer
+    local name=$1 seconds=${2:-20} answer source
     answer=$(timeout "$((seconds + 15))" "$ADB" shell "i=0
         while [ \$i -lt $((seconds * 10)) ]; do
             grep -aq '^result=' '$PROBE_FILES/$name.txt' 2>/dev/null && break
@@ -393,19 +587,12 @@ watch_answer() { # name seconds
         done
         cat '$PROBE_FILES/$name.txt' 2>/dev/null")
     if printf '%s\n' "$answer" | grep -aq '^result=pass'; then
-        mark "pixel:$name:pass" \
-            --data "device_ns=$(watched "$answer" ts_ns)" \
-            --data "frame=$(watched "$answer" frame)"
+        source=$(watched "$answer" source)
+        if [ "$RECORD" = 1 ] && [ "$source" != stream ]; then
+            bad "pixel: $name passed on source=${source:-unknown}, not the embedded stream"
+        fi
+        mark_frame "pixel:$name:pass" "$(watched "$answer" ts_ns)"
     fi
-    # The frame and its time, for --video: the recording has to reach the last
-    # frame a check passed on, or a check passed on a picture the file lacks.
-    local shown ts
-    shown=$(watched "$answer" frame)
-    ts=$(watched "$answer" ts_ns)
-    case "$shown$ts" in
-        ''|*[!0-9]*) ;;
-        *) printf '%s %s\n' "$shown" "$ts" >> "$WATCHED" ;;
-    esac
     printf '%s\n' "$answer"
 }
 
@@ -414,156 +601,6 @@ watched() { printf '%s\n' "$1" | sed -n "s/^$2=//p" | tail -1; }
 
 # A watch's answer as one line, for the failure message.
 watch_said() { printf '%s\n' "$1" | tr '\n' ' ' | sed 's/  */ /g; s/ *$//'; }
-
-# --- the stream, when the run asks for its frames ------------------------------
-# STREAM=1 starts the screenstream module's raw source once and every pixel check
-# subscribes to it, so a check sees every changed frame instead of three
-# screenshots a second. The source is a separate repository the probe depends on,
-# which is why its state file and its activity are named after it rather than
-# after the probe. Consent comes from the app-op, which starts the capture with no
-# dialog; a device that refuses that route falls back to the probe clicking the
-# dialog itself, which is why this runs after the service is enabled. It runs at
-# native size because a check names its region in the display's own coordinates.
-start_stream() {
-    [ "$STREAM" = 1 ] || return 0
-    device shell "appops set $PROBE PROJECT_MEDIA allow" >/dev/null 2>&1 || true
-    local record_extra=""
-    [ "$VIDEO" = 1 ] && record_extra="--ez record true"
-    device shell "rm -f '$PROBE_FILES/screenstream.txt'; \
-        am start -n $PROBE/$STREAM_ACTIVITY $record_extra" >/dev/null 2>&1
-    local i=0 state
-    while [ "$i" -lt 150 ]; do
-        state=$(probe_file screenstream | sed -n 's/^state=//p' | head -1)
-        case "$state" in
-            streaming) return 0 ;;
-            failed) return 1 ;;
-        esac
-        sleep 0.1
-        i=$((i + 1))
-    done
-    return 1
-}
-
-# The app-op is a change this run made to the phone, so it goes back with the rest.
-# The capture is stopped through the activity, not by force-stopping the probe:
-# the accessibility service stays bound, so the next run does not pay for a rebind.
-# It is checked, though: a capture that survives the stop keeps the port, and the
-# next run (or any other app that wants 7100) then fails to bind with nothing but
-# "address already in use" to go on. Force-stopping is the fallback, not the way.
-stop_stream() {
-    [ "$STREAM" = 1 ] || return 0
-    device shell "am start -n $PROBE/$STREAM_ACTIVITY --ez stop true \
-        >/dev/null 2>&1; appops set $PROBE PROJECT_MEDIA default" >/dev/null 2>&1
-    local i=0 state
-    while [ "$i" -lt 30 ]; do
-        state=$(probe_file screenstream | sed -n 's/^state=//p' | head -1)
-        [ "$state" = stopped ] && return 0
-        sleep 0.1
-        i=$((i + 1))
-    done
-    say "WARNING: the screen stream did not stop; force-stopping the probe"
-    device shell "am force-stop $PROBE" >/dev/null 2>&1
-}
-
-# --video records the run from the stream's own frames. A projection allows one
-# virtual display, so the recording cannot photograph the display a second time:
-# it encodes the frames the stream has already copied. The file is not numbered
-# like the stream - it starts wherever the capture was, and drops frames the
-# encoder was busy for - but it carries the stream's times, so a check's ts_ns
-# minus recording_from_ns is where its picture is.
-start_video() {
-    [ "$VIDEO" = 1 ] || return 0
-    : > "$WATCHED"
-    local i=0 path
-    while [ "$i" -lt 80 ]; do
-        path=$(probe_file screenstream | sed -n 's/^recording=//p' | head -1)
-        case "$path" in
-            ''|-) ;;
-            *)
-                VIDEO_PATH=$path
-                say "video: recording the run to $VIDEO_PATH"
-                return 0
-                ;;
-        esac
-        sleep 0.1
-        i=$((i + 1))
-    done
-    bad "video: the stream never started recording; this run has no video"
-    VIDEO=0
-}
-
-# Ends the recording with the capture - the stream's stop does both - and checks
-# the file against what the phone said it wrote and what the checks were shown:
-# a video that is shorter than the frame a check passed on is the one failure
-# this mode exists to catch. The cleanup's stop_stream then has nothing to stop.
-stop_video() {
-    [ "$VIDEO" = 1 ] || return 0
-    [ -n "$VIDEO_PATH" ] || return 0
-    device shell "am start -n $PROBE/$STREAM_ACTIVITY --ez stop true" >/dev/null 2>&1
-    local i=0 state
-    while [ "$i" -lt 50 ]; do
-        state=$(probe_file screenstream | sed -n 's/^state=//p' | head -1)
-        [ "$state" = stopped ] && break
-        sleep 0.1
-        i=$((i + 1))
-    done
-    # The encoder writes the file's index after its last frame, so the size goes
-    # still a moment after the state does.
-    local last="" size stable=0 tries=0
-    while [ "$tries" -lt 50 ]; do
-        size=$(device shell "wc -c < '$VIDEO_PATH'" 2>/dev/null | tr -d ' \r')
-        [ "${size:-0}" = "$last" ] && stable=$((stable + 1)) || stable=0
-        [ "$stable" -ge 3 ] && break
-        last=${size:-0}
-        sleep 0.1
-        tries=$((tries + 1))
-    done
-    # The status the encoder writes when it has finished follows the state, so the
-    # numbers are waited for instead of read once.
-    local status frames ms from last_ts at seen width height
-    i=0
-    while [ "$i" -lt 50 ]; do
-        status=$(probe_file screenstream)
-        frames=$(printf '%s\n' "$status" | sed -n 's/^recorded_frames=//p' | head -1)
-        [ "${frames:-0}" -gt 0 ] && break
-        sleep 0.1
-        i=$((i + 1))
-    done
-    mkdir -p "$(dirname "$VIDEO_OUT")"
-    if ! $ADB pull "$VIDEO_PATH" "$VIDEO_OUT" >/dev/null 2>&1; then
-        bad "video: could not pull $VIDEO_PATH off the phone"
-        return 1
-    fi
-    VIDEO=0
-    ms=$(printf '%s\n' "$status" | sed -n 's/^recorded_ms=//p' | head -1)
-    from=$(printf '%s\n' "$status" | sed -n 's/^recording_from_ns=//p' | head -1)
-    last_ts=$(awk '$2 + 0 > m { m = $2 + 0 } END { print m + 0 }' "$WATCHED" 2>/dev/null)
-    at=$([ "${from:-0}" -gt 0 ] && [ "${last_ts:-0}" -gt "$from" ] \
-        && echo $(( (last_ts - from) / 1000000 )) || echo "")
-    if ! command -v ffprobe >/dev/null; then
-        say "video: $VIDEO_OUT, ${frames:-0} frames, ${ms:-0} ms (no ffprobe to check it)"
-        return 0
-    fi
-    seen=$(ffprobe -v error -count_frames -select_streams v:0 \
-        -show_entries stream=nb_read_frames,width,height -of default=nw=1 "$VIDEO_OUT" \
-        2>/dev/null | sed -n 's/^nb_read_frames=//p')
-    width=$(ffprobe -v error -select_streams v:0 -show_entries stream=width \
-        -of default=nw=1 "$VIDEO_OUT" 2>/dev/null | sed -n 's/^width=//p')
-    height=$(ffprobe -v error -select_streams v:0 -show_entries stream=height \
-        -of default=nw=1 "$VIDEO_OUT" 2>/dev/null | sed -n 's/^height=//p')
-    if [ "${seen:-0}" -le 0 ]; then
-        bad "video: $VIDEO_OUT is not a readable MP4"
-        return 1
-    fi
-    [ "${frames:-0}" = "$seen" ] \
-        || bad "video: the phone wrote ${frames:-0} frames, the file has $seen"
-    if [ -n "$at" ]; then
-        [ "$at" -le "${ms:-0}" ] \
-            || bad "video: a check was shown a frame ${at} ms in, and the file is ${ms:-0} ms"
-    fi
-    say "video: $seen frames, ${width}x${height}, \
-$(awk "BEGIN { printf \"%.1f\", ${ms:-0} / 1000 }")s${at:+ (the last pass at ${at} ms inside it)}, $VIDEO_OUT"
-}
 
 # The probe walks the target window and writes the summary itself; the suite only
 # reads values such as rows= and prompt.actions=. `content call` is synchronous,
@@ -722,12 +759,20 @@ new_evidence() { # bytes
     device shell "tail -c +$(( ${1:-0} + 1 )) '$FILES/evidence.txt'" 2>/dev/null
 }
 
-# A gesture through the accessibility service, not `input`: the touch path a
-# finger takes. from/to are screen coordinates, duration in milliseconds.
-gesture() { # from to milliseconds
-    device shell "content call --uri $PROBE_CONTROL --method swipe \
-        --extra pkg:s:$APP --extra from:s:$1 --extra to:s:$2 \
-        --extra duration:l:${3:-300}" 2>/dev/null
+# A gesture through the embedded UI service's dispatcher, not `input`: the same
+# accessibility touch path a finger takes, and the same call that records each
+# instruction in actions.jsonl. The grammar's `swipe` covers a long press (same
+# point, long duration) as well as a drag, so the selection check keeps its
+# precise cells instead of tapping a node's centre.
+ui_sequence() { # script
+    stream_call ui_sequence "script:s:$1"
+}
+
+# One stroke, for callers that do not need the script grammar.
+ui_swipe() { # from to milliseconds
+    local x1=${1%,*} y1=${1#*,} x2=${2%,*} y2=${2#*,}
+    stream_call ui_swipe "x1:i:$x1" "y1:i:$y1" "x2:i:$x2" "y2:i:$y2" \
+        "ms:i:${3:-300}"
 }
 
 # Reports or copies the selection through the sample's own receiver.
@@ -972,7 +1017,6 @@ restore() {
     # An interrupted run is when the video is worth most: stop and pull it here
     # too, before the device is put back.
     stop_recording
-    stop_stream
     reap_sessions
     if [ "$STATE_SAVED" = 1 ]; then
         put_device_back || say "WARNING: the device is still changed;" \
@@ -1853,8 +1897,9 @@ test_grapheme_cells() {
 # The touch path: a long press picks a word, dragging the end handle extends the
 # range into the next row, copy puts exactly that text on the clipboard, a fling
 # scrolls with the range still on its cells, and a resize while scrolled leaves
-# it valid. The gestures are the probe's dispatchGesture, not `input`; the
-# assertions are the app's evidence and the clipboard the app reads back.
+# it valid. The gestures go through the embedded UI service's `ui_sequence`
+# dispatcher, not `input`, and each is recorded in actions.jsonl; the assertions
+# are the app's evidence and the clipboard the app reads back.
 test_selection_and_copy() {
     # A demo page that draws once: the launch default keeps the IME out.
     launch --ez selection true
@@ -1944,7 +1989,7 @@ test_selection_and_copy() {
     target_y=$((top2 + row_height / 2))
 
     # A long press: a gesture that stays still long enough for the view's timer.
-    reply=$(gesture "$press_x,$press_y" "$((press_x + 1)),$press_y" 800)
+    reply=$(ui_sequence "swipe $press_x $press_y $((press_x + 1)) $press_y 800")
     if ! printf '%s\n' "$reply" | grep -aq 'code=0'; then
         bad "selection: the long press gesture was not accepted ($reply)"
         return
@@ -1964,8 +2009,8 @@ test_selection_and_copy() {
 
     # Drag the end handle one row down, to the end of 'fourth'. The handle's
     # end cell is the last letter of the first word.
-    reply=$(gesture "$((left + (end_col + 1) * cell_width)),$hand_y" \
-        "$target_x,$target_y" 500)
+    reply=$(ui_sequence "swipe $((left + (end_col + 1) * cell_width)) $hand_y \
+$target_x $target_y 500")
     if ! printf '%s\n' "$reply" | grep -aq 'code=0'; then
         bad "selection: the handle drag gesture was not accepted ($reply)"
         return
@@ -2026,7 +2071,7 @@ test_selection_and_copy() {
     mid_x=$((left + (right - left) / 2))
     start_y=$((top + row_height / 2))
     end_y=$((foot_bottom - row_height / 2))
-    reply=$(gesture "$mid_x,$start_y" "$mid_x,$end_y" 80)
+    reply=$(ui_sequence "swipe $mid_x $start_y $mid_x $end_y 80")
     if ! printf '%s\n' "$reply" | grep -aq 'code=0'; then
         bad "selection: the fling gesture was not accepted ($reply)"
         return
@@ -2065,7 +2110,7 @@ test_selection_and_copy() {
     read -r hist_left hist_top hist_right hist_bottom <<< "$hist_bounds"
     hist_x=$((hist_left + filler_col * cell_width + cell_width / 2))
     hist_y=$((hist_top + row_height / 2))
-    reply=$(gesture "$hist_x,$hist_y" "$((hist_x + 1)),$hist_y" 800)
+    reply=$(ui_sequence "swipe $hist_x $hist_y $((hist_x + 1)) $hist_y 800")
     if ! printf '%s\n' "$reply" | grep -aq 'code=0'; then
         bad "selection: the history long press was not accepted ($reply)"
         return
@@ -2237,7 +2282,7 @@ test_read_only_log() {
     # system's back gesture.
     tap_x=$((left + cell_width * 2))
     tap_y=$((top + row_height / 2))
-    gesture "$tap_x,$tap_y" "$((tap_x + 1)),$tap_y" 60 >/dev/null 2>&1
+    ui_sequence "tap $tap_x $tap_y" >/dev/null 2>&1
     sleep 1
     shown=$(device shell dumpsys input_method 2>/dev/null \
         | sed -n 's/.*mInputShown=\([a-z]*\).*/\1/p' | head -1)
@@ -2260,8 +2305,8 @@ test_read_only_log() {
     # fling settles over several frames and one early read can still say zero.
     from_y=$((top + row_height / 2 + (last_top - top) / 4))
     to_y=$((top + row_height / 2 + (last_top - top) * 3 / 4))
-    gesture "$((left + (right - left) / 2)),$from_y" \
-        "$((left + (right - left) / 2)),$to_y" 120 >/dev/null 2>&1
+    ui_sequence "swipe $((left + (right - left) / 2)) $from_y \
+$((left + (right - left) / 2)) $to_y 120" >/dev/null 2>&1
     scroll_before=0
     for i in 1 2 3 4 5 6 7 8; do
         mark=$(evidence_bytes)
@@ -2363,7 +2408,7 @@ test_read_only_log() {
     word=$(printf '%s' "$row_text" | awk '{ print $1 }')
     tap_x=$((left + cell_width * 2))
     tap_y=$((top + row_height / 2))
-    gesture "$tap_x,$tap_y" "$((tap_x + 1)),$tap_y" 800 >/dev/null 2>&1
+    ui_sequence "swipe $tap_x $tap_y $((tap_x + 1)) $tap_y 800" >/dev/null 2>&1
     mark=$(evidence_bytes)
     selection_action state
     if ! await_after "selection:state" "$mark" 6; then
@@ -2582,9 +2627,14 @@ check() {
     if [ -n "$ONLY" ] && ! wanted "$name"; then
         return 0
     fi
-    local started=$SECONDS before=$FAIL_COUNT seconds
+    local started before=$FAIL_COUNT seconds
     CHECKS_RUN=$((CHECKS_RUN + 1))
+    # The marks are instrumentation for the recording, not the check's work, so
+    # the measured duration starts after the start mark and stops before the end
+    # one. The timing gate compares this run with --no-record runs, where there
+    # are no marks at all.
     mark "check:$name:start"
+    started=$SECONDS
     "$@"
     if [ "$FAIL_COUNT" != "$before" ]; then
         # Keep this check's evidence before the next launch clears it. The lines
@@ -2595,9 +2645,9 @@ check() {
         FAILED_CHECKS="$FAILED_CHECKS $name"
         mark "check:$name:failed"
     fi
+    seconds=$((SECONDS - started))
     mark "check:$name:end"
     reap_sessions
-    seconds=$((SECONDS - started))
     say "  ($name: ${seconds}s)"
     # The log line the timing store already knows: class#test duration outcome.
     printf 'timing: samples.e2e#%s %dms %s\n' "$name" "$((seconds * 1000))" \
@@ -2649,14 +2699,31 @@ if ! recover_previous_run; then
 fi
 
 install_everything
-if [ "$STREAM" = 1 ] && ! start_stream; then
-    say "FAIL the screen stream did not start ($(probe_file screenstream | tr '\n' ' '))"
-    FAIL=1
-    record_run
-    exit 1
+# The one capture: pixel checks, the MP4 and the UI recording all come from it.
+# A run that cannot start it fails here instead of quietly passing without the
+# video and map the issue is about; --no-record is the only way to skip it.
+if [ "$RECORD" = 1 ]; then
+    if ! start_capture; then
+        say "FAIL the embedded screenstream capture did not start"
+        FAIL=1
+        record_run
+        exit 1
+    fi
+    if ! start_recording; then
+        say "FAIL screenstream is streaming but did not record the run"
+        FAIL=1
+        stop_recording
+        record_run
+        exit 1
+    fi
+    if ! start_ui_record; then
+        say "FAIL the UI recording did not start; the run would have no UI files"
+        FAIL=1
+        stop_recording
+        record_run
+        exit 1
+    fi
 fi
-start_video
-start_recording
 check cursor test_cursor_jumps
 check cursor-escapes test_cursor_escapes_from_a_program
 check colour test_colour_escapes_render
@@ -2685,9 +2752,9 @@ check session-resize test_session_resize_follows_the_view
 check log test_read_only_log
 
 # The recording ends with the last check: the gate and the summary are not
-# pictures of the app. With --video this also ends the stream and checks the file.
+# pictures of the app. This ends the capture too, and pulls the MP4, its sidecar,
+# the UI files and run.json/checks.csv into the one run directory.
 stop_recording
-stop_video
 
 # The regression gate: a check that still passes but took much longer than its
 # own recent median is the slowdown this suite exists to notice quickly, and CI

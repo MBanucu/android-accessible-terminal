@@ -28,8 +28,10 @@ The exact-device suite is wrapped: `bash ci/device.sh` runs the preflight, the
 suite and the stay-on restore, passes `--serial` through, exports the chosen
 serial as `ANDROID_SERIAL`, and exits 3 (skip) when no phone is usable. Suite
 arguments go after `--`, for example `bash ci/device.sh -- --only tui-echo`.
-It never records a screenstream video (`--no-record`). Do not start the suite
-by hand instead; if the wrapper is missing something, fix the wrapper.
+It records every run with the embedded screenstream into a run directory under
+`samples/out/`; pass `--no-record` after `--` only when the recording itself is
+what is being debugged. Do not start the suite by hand instead; if the wrapper is
+missing something, fix the wrapper.
 
 ## Commits
 

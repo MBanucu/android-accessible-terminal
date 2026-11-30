@@ -8,6 +8,19 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- The exact-device and emulator e2e suites record every run through the
+  screenstream library embedded in the accessibility probe. One MediaProjection
+  feeds the pixel checks, the MP4 and a `ui_record` stream; the run directory
+  holds the MP4, its `frames.csv` sidecar, the UI index/events/actions,
+  `run.json` and a `checks.csv` map from each check's `ui_marker` `device_ns` to
+  the nearest recorded frame. A failed check's picture is extracted beside it.
+  `--no-record` is now the only way to skip the recording, there is no
+  `screenrecord` fallback, and the emulator job records and uploads the same
+  directory. Selection gestures go through `ui_sequence` and are recorded in
+  `actions.jsonl`.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

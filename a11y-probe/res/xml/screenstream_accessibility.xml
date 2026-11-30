@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The embedded screen stream's UI service. It is declared, never enabled by
+     code: the suite adds the component to the accessibility settings for a run
+     and puts the setting back afterwards.
+
+     The flags are the library's own contract (typeAllMask, reported view ids,
+     interactive windows, the tree and gestures). 60 ms is the framework's event
+     coalescing, short enough that the 100 ms quiet debounce in UiService is the
+     only delay a caller notices. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeAllMask"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
+    android:canPerformGestures="true"
+    android:notificationTimeout="60" />

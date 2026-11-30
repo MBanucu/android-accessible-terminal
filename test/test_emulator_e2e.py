@@ -718,14 +718,14 @@ class SuiteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             suite = self.suite(
                 directory,
-                'echo "suite $* stream=$STREAM video=$VIDEO adb=$ADB"'
+                'echo "suite $* run=$E2E_RUN_DIR adb=$ADB"'
                 ' serial=$ANDROID_SERIAL; exit 0')
             env = fake_env(directory, E2E_SUITE=suite)
             done = run_wrapper(["--no-build", "--no-provision"], env)
         self.assertEqual(0, done.returncode, done.stderr)
-        self.assertIn("suite --no-record", done.stdout)
-        self.assertIn("stream=0", done.stdout)
-        self.assertIn("video=0", done.stdout)
+        # Recorded by default, and the run directory is under the artifact root.
+        self.assertIn("suite  run=", done.stdout)
+        self.assertIn("/out/run ", done.stdout)
         # A single-word ADB: samples/e2e.sh runs `timeout "$ADB" shell ...`, and
         # "adb -s emulator-5554" is not a program `timeout` can execute.
         self.assertIn("adb=adb ", done.stdout)
@@ -739,7 +739,7 @@ class SuiteTests(unittest.TestCase):
             done = run_wrapper(
                 ["--no-build", "--no-provision", "--only", "cursor,pty"], env)
         self.assertEqual(0, done.returncode, done.stderr)
-        self.assertIn("suite --no-record --only cursor,pty", done.stdout)
+        self.assertIn("suite --only cursor,pty", done.stdout)
 
     def test_an_unknown_argument_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:

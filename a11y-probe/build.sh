@@ -10,9 +10,10 @@
 #
 # The pipeline is the shared, pinned third_party/termux-apkbuild; what stays here
 # is what is the probe's: two manifests built from one source set, and the
-# screenstream dependency. The screen stream is a published AAR, taken from Maven
-# Central and checked against the .sha1 the repository serves, the same way
-# samples/build.sh takes it. SCREENSTREAM_VERSION pins it.
+# screenstream dependency. The screen stream and its control surface are
+# published AARs, taken from Maven Central and checked against the .sha1 the
+# repository serves, the same way samples/build.sh takes them.
+# SCREENSTREAM_VERSION pins both.
 #
 # The version is in AndroidManifest.xml and is the APK's version: the release
 # workflow uploads the file whose name carries it, and `probe.sh version` asks
@@ -51,9 +52,18 @@ PUBLISHED_M2=$out/m2
 # shellcheck source=../samples/published.sh
 . "$root/samples/published.sh"
 
-stream_version=${SCREENSTREAM_VERSION:-0.2.0}
+# 0.5.1 is the first release whose control surface and UI service are used
+# here: the suite records the run, writes the UI recording and dispatches
+# selection gestures through the embedded copy. The control surface is a
+# separate published AAR, and the screenstream classes reference it, so both
+# jars have to be on javac's classpath and d8's input.
+stream_version=${SCREENSTREAM_VERSION:-0.5.1}
 if ! stream=$(fetch_aar io.github.mbanucu screenstream "$stream_version"); then
     echo "could not get screenstream $stream_version from Maven Central" >&2
+    exit 1
+fi
+if ! control=$(fetch_aar io.github.mbanucu android-control-surface "$stream_version"); then
+    echo "could not get android-control-surface $stream_version from Maven Central" >&2
     exit 1
 fi
 
@@ -70,6 +80,7 @@ mkdir -p "$(dirname "$legacy_manifest")"
 sed -e 's/package="io\.github\.mbanucu\.a11yprobe"/package="io.github.mbanucu.samples.a11yprobe"/' \
     -e 's/android:name="\./android:name="io.github.mbanucu.samples.a11yprobe./g' \
     -e 's/io\.github\.mbanucu\.a11yprobe\.control/io.github.mbanucu.samples.a11yprobe.control/g' \
+    -e 's/io\.github\.mbanucu\.a11yprobe\.screenstream/io.github.mbanucu.samples.a11yprobe.screenstream/g' \
     "$manifest" > "$legacy_manifest"
 
 build_apk() { # manifest name
@@ -79,7 +90,8 @@ build_apk() { # manifest name
         --manifest "$manifest" \
         --sources "$here/src" \
         --res "$here/res" \
-        --classpath "$stream" --include "$stream" \
+        --classpath "$control" --classpath "$stream" \
+        --include "$control" --include "$stream" \
         --release 17 --min-sdk 24 --target-sdk 35 \
         --out "$out/$name"
     (cd "$out" && sha256sum "$name" > "$name.sha256")

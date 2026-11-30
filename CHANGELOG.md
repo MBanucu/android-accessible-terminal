@@ -84,15 +84,22 @@ and this project adheres to
 
 - A post-merge `emulator-e2e` workflow runs `bash samples/e2e.sh --no-record` on
   an API 35 `google_apis` x86_64 AVD with `hw.lcd.width=1440`,
-  `hw.lcd.height=3200` and `hw.lcd.density=560` in the AVD config (411×914 dp,
-  the XPLORE 2's logical display). `ci/emulator-e2e.sh` is the sequence: the
-  pinned debuggable Termux universal APK, `allow-external-apps=true` through
-  `run-as`, the `RUN_COMMAND` grant, both ABIs, the app and the probe. A missing
-  emulator, no KVM, a non-x86_64 runtime, another display profile, a missing
-  Termux and an exit 77 all fail the run, and the x86_64 `libnative_terminal.so`
-  must load before the suite starts. This is API 35 x86_64 compatibility
-  coverage, not the Blackview XPLORE 2; the self-hosted `android-device` job
-  stays the exact-device release gate, and arm64 is not weakened.
+  `hw.lcd.height=3200` and `hw.lcd.density=640` in the AVD config (360×800 dp).
+  That is the profile the XPLORE 2 reports from `wm size` and `wm density` with
+  no override; the earlier 560 dpi (411×914 dp) was not the phone's density, and
+  the suite's resize check now reports the phone's `80x28` grid after the
+  resize instead of `80x27`. Every run logs the device's `wm size`, its
+  `wm density` and the grid the suite measured; the post-resize grid is stable
+  while the pre-resize rows depend on when the IME's layout arrived (`80x47`
+  before the resize check, `80x81` when it read the grid first), so the grid is
+  recorded, not asserted. `ci/emulator-e2e.sh` is the sequence: the pinned
+  debuggable Termux universal APK, `allow-external-apps=true` through `run-as`,
+  the `RUN_COMMAND` grant, both ABIs, the app and the probe. A missing emulator,
+  no KVM, a non-x86_64 runtime, another display profile, a missing Termux and an
+  exit 77 all fail the run, and the x86_64 `libnative_terminal.so` must load
+  before the suite starts. This is API 35 x86_64 compatibility coverage, not the
+  Blackview XPLORE 2; the self-hosted `android-device` job stays the
+  exact-device release gate, and arm64 is not weakened.
 
 - `test/test_emulator_e2e.py` checks the wrapper with a fake `adb`, no emulator
   and no KVM: emulator selection, refusal of a physical serial, non-x86_64 and

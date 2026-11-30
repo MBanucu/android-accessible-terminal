@@ -3,15 +3,19 @@ name: emulator-e2e
 # Post-merge proof that a merged change still builds, installs and runs
 # samples/e2e.sh on a real Android runtime. This is x86_64 compatibility
 # coverage, not the release gate: the AVD is API 35 google_apis x86_64 with a
-# 1440x3200 at 560 dpi display (411x914 dp, the XPLORE 2's logical size), while
-# the verified target is aarch64 on the self-hosted Blackview XPLORE 2. The SoC,
-# DokeOS, camera, Wi-Fi 6E, NFC, IR and 120 Hz are not reproducible here. The
-# self-hosted `e2e suite (device)` job remains the exact-device gate.
+# 1440x3200 at 640 dpi display (360x800 dp), the profile the XPLORE 2 reports
+# from `wm size` and `wm density` with no override, while the verified target is
+# aarch64 on the self-hosted Blackview XPLORE 2. The SoC, DokeOS, camera,
+# Wi-Fi 6E, NFC, IR and 120 Hz are not reproducible here. The self-hosted
+# `e2e suite (device)` job remains the exact-device gate.
 #
 # The job fails on a missing emulator, no KVM, a non-x86_64 ABI, the wrong
 # display profile, a missing Termux or exit 77 from samples/e2e.sh; a skip is
-# never green. It does not run on a pull request, so a PR cannot produce the
-# evidence: the first run on main is that evidence.
+# never green. Every run logs `wm size`, `wm density` and the grid
+# samples/e2e.sh measured; the grid is recorded, not asserted, because its
+# pre-resize rows depend on whether the IME's layout has arrived yet. It does
+# not run on a pull request, so a PR cannot produce the evidence: the first run
+# on main is that evidence.
 #
 # See "Emulator coverage" in README.md and ci/emulator-e2e.sh.
 
@@ -131,7 +135,7 @@ jobs:
           # re-appended so an image whose profile omits one still gets it;
           # `grep -c` then proves the AVD has exactly those values.
           # test/test_emulator_script.py fails if this stops being one step.
-          pre-emulator-launch-script: cfg="$ANDROID_AVD_HOME/aat-emulator-api35.avd/config.ini"; grep -vE '^hw\.lcd\.(width|height|density)=' "$cfg" > "$cfg.new"; printf 'hw.lcd.width=1440\nhw.lcd.height=3200\nhw.lcd.density=560\n' >> "$cfg.new"; mv "$cfg.new" "$cfg"; test "$(grep -cxE 'hw.lcd.width=1440|hw.lcd.height=3200|hw.lcd.density=560' "$cfg")" = 3; grep -E '^hw.lcd.(width|height|density)=' "$cfg"
+          pre-emulator-launch-script: cfg="$ANDROID_AVD_HOME/aat-emulator-api35.avd/config.ini"; grep -vE '^hw\.lcd\.(width|height|density)=' "$cfg" > "$cfg.new"; printf 'hw.lcd.width=1440\nhw.lcd.height=3200\nhw.lcd.density=640\n' >> "$cfg.new"; mv "$cfg.new" "$cfg"; test "$(grep -cxE 'hw.lcd.width=1440|hw.lcd.height=3200|hw.lcd.density=640' "$cfg")" = 3; grep -E '^hw.lcd.(width|height|density)=' "$cfg"
           # One line, because the action splits `script` on newlines and runs
           # each line as its own /bin/sh -c. The whole sequence is a file under
           # ci/, called as one command; test/test_emulator_script.py guards it.

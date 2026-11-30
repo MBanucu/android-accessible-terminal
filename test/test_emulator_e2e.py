@@ -16,7 +16,9 @@ needs the AVD; these tests keep the fail-closed parts honest:
     absence fails before the suite and leaves the directory diagnostics;
   * exit 77 from the suite is a failure;
   * the current-focus/`dumpsys`, `wm size` and `wm density` parsers are pure
-    functions over what the device prints.
+    functions over what the device prints;
+  * every run logs `wm size`, `wm density` and the suite's grid, and only the
+    AVD display profile (not the grid) can fail the run.
 """
 
 from __future__ import annotations
@@ -188,6 +190,19 @@ class HelperTests(unittest.TestCase):
             "Physical density: 560\nOverride density: 420\n")
         self.assertEqual("560", done.stdout.strip())
 
+    def test_the_grid_parser_reads_the_suite_resize_line(self):
+        done = run_helper(
+            "parse_suite_grid",
+            "ok   resize: the view's grid is 80x45 -> 80x28\n"
+            "ok   resize: the pty reports 28 80, the grid the view has\n")
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertEqual("80x45 -> 80x28", done.stdout.strip())
+
+    def test_the_grid_parser_is_empty_when_the_suite_never_resized(self):
+        done = run_helper("parse_suite_grid", "FAILURES after 12s\n")
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertEqual("", done.stdout.strip())
+
     def test_the_display_profile_is_checked(self):
         done = run_helper("check_display_profile 1440x3200 560")
         self.assertEqual(0, done.returncode, done.stderr)
@@ -241,9 +256,14 @@ class PreflightTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             env = fake_env(directory)
             done = run_wrapper(["--preflight"], env)
+            run = (Path(env["EMULATOR_OUT"]) / "run.log").read_text(encoding="utf-8")
         self.assertEqual(0, done.returncode, done.stderr)
         self.assertIn("preflight ok: emulator-5554", done.stdout)
         self.assertIn("1440x3200 at 560 dpi", done.stdout)
+        # wm size and wm density are the device's own answers, logged so a run
+        # can be compared with the phone without guessing from the AVD config.
+        self.assertIn("wm size: 1440x3200", run)
+        self.assertIn("wm density: 560 dpi", run)
 
     def test_a_launcher_that_has_not_focused_yet_does_not_fail_the_preflight(self):
         # A headless AVD can spend a minute without focus; the app launch is
@@ -319,6 +339,48 @@ class PreflightTests(unittest.TestCase):
             missing = (Path(env["EMULATOR_OUT"]) / "input.txt").read_text(encoding="utf-8")
         self.assertEqual(0, done.returncode, done.stderr)
         self.assertIn("touchscreen=missing", missing)
+
+
+class GridLoggingTests(unittest.TestCase):
+    """The suite's grid is logged on every run, and it never gates the run."""
+
+    def run_suite(self, directory, status, report_grid=True):
+        env = fake_env(directory)
+        out = Path(env["EMULATOR_OUT"])
+        out.mkdir(parents=True, exist_ok=True)
+        suite = Path(directory) / "suite.sh"
+        lines = ["#!/bin/sh"]
+        if report_grid:
+            lines.append('echo "ok   resize: the view\'s grid is 80x45 -> 80x28"')
+        lines.append(f"exit {status}")
+        suite.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        suite.chmod(0o755)
+        env["E2E_SUITE"] = str(suite)
+        done = subprocess.run(
+            ["bash", "-c", f"source '{SCRIPT}'; SERIAL=emulator-5554; run_suite"],
+            cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+        return done, (out / "run.log").read_text(encoding="utf-8")
+
+    def test_a_passing_suite_logs_the_grid_and_stays_green(self):
+        with tempfile.TemporaryDirectory() as directory:
+            done, run = self.run_suite(directory, 0)
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn("grid: 80x45 -> 80x28 (samples/e2e.sh resize check)", run)
+
+    def test_a_failing_suite_still_logs_the_grid(self):
+        # The grid is evidence about which viewport failed, so it has to be in
+        # the log before check_test_status exits.
+        with tempfile.TemporaryDirectory() as directory:
+            done, run = self.run_suite(directory, 1)
+        self.assertNotEqual(0, done.returncode)
+        self.assertIn("grid: 80x45 -> 80x28", run)
+        self.assertIn("failed (exit 1)", done.stderr)
+
+    def test_a_suite_that_never_reached_the_resize_is_not_failed_on_the_grid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            done, run = self.run_suite(directory, 0, report_grid=False)
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn("grid: not reported", run)
 
 
 class EvidenceTests(unittest.TestCase):

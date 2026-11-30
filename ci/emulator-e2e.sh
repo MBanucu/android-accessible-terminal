@@ -190,6 +190,15 @@ parse_wm_density() {
         | head -n 1
 }
 
+# The grid the suite's resize check measured, as "before -> after", from its
+# own line `ok   resize: the view's grid is 80x45 -> 80x28`. Empty when the
+# suite did not get that far. Recorded in every run log, never asserted: the
+# grid follows the window and the IME, while only the AVD profile is a gate.
+parse_suite_grid() {
+    sed -n "s/.*resize: the view.s grid is \([0-9][0-9]*x[0-9][0-9]*\) -> \([0-9][0-9]*x[0-9][0-9]*\).*/\1 -> \2/p" \
+        | tail -n 1
+}
+
 check_display_profile() { # size density
     local size=${1:-} density=${2:-}
     [ "$size" = "$DISPLAY_SIZE" ] \
@@ -333,6 +342,13 @@ preflight() {
     density=$(adb -s "$SERIAL" shell wm density | tr -d '\r' | parse_wm_density) \
         || die "could not read the emulator's density"
     check_display_profile "$size" "$density"
+    # The profile and the grid are the two numbers a reader needs to compare a
+    # run with the phone: the phone reports 1440x3200 at 640 dpi and its own
+    # grid, the AVD reports what its config says. Both reads below are the
+    # device's answers, not the config's, and both are logged before anything
+    # is installed so a failed run still says which display it failed on.
+    log "wm size: $size"
+    log "wm density: $density dpi"
 
     # A fresh AVD boots with the swipe keyguard. The suite drives the app through
     # the accessibility service, but an app behind the keyguard is not the
@@ -697,11 +713,18 @@ run_suite() {
     # away. STREAM and VIDEO are pinned off: `--no-record` already drops the
     # video, and the hosted AVD has no proven screen-capture app-op or encoder.
     log "running $SUITE --no-record"
-    local status
+    local status grid
     set +e
     ADB=adb ANDROID_SERIAL="$SERIAL" STREAM=0 VIDEO=0 "${cmd[@]}" 2>&1 | tee "$OUT/e2e.txt"
     status=${PIPESTATUS[0]}
     set -e
+    # The grid belongs in the log whether the suite passed or not: the row reads,
+    # the selection resize and the shrink work all depend on the viewport height,
+    # so a run that cannot say which grid it exercised cannot be compared with
+    # the phone's. It is recorded, not checked; the profile check above is the
+    # only display gate.
+    grid=$(parse_suite_grid < "$OUT/e2e.txt") || grid=""
+    log "grid: ${grid:-not reported} (samples/e2e.sh resize check)"
     check_test_status "$status"
 }
 
@@ -713,6 +736,14 @@ finish() {
         # failed check used to be a sentence about a file nobody could see, and
         # the file is what says whether the app wrote, skipped or failed.
         adb -s "$SERIAL" shell "cat $EVIDENCE" > "$OUT/evidence.txt" 2>&1 || true
+        # The last grid the app itself wrote, beside the suite's resize line.
+        # Same rule: it is evidence in the log, not a pass/fail input.
+        if [ -s "$OUT/evidence.txt" ]; then
+            local final_grid
+            final_grid=$(grep -a '^### grid:' "$OUT/evidence.txt" \
+                | tail -n 1 | sed 's/.*grid://')
+            log "grid at the end of the run: ${final_grid:-not reported} (the app's evidence.txt)"
+        fi
         # The evidence of every failed check, which a later launch's `pm clear`
         # would otherwise delete: the last launch's file above only covers one.
         adb -s "$SERIAL" shell "cat /sdcard/e2e-evidence.txt 2>/dev/null" \

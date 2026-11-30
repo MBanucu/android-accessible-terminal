@@ -1814,6 +1814,24 @@ test_grapheme_cells() {
 # it valid. The gestures are the probe's dispatchGesture, not `input`; the
 # assertions are the app's evidence and the clipboard the app reads back.
 test_selection_and_copy() {
+    # DIAGNOSTIC for #40: put Termux's keyboard on screen before this page
+    # launches, the state run 46343135076 was in. This is a scratch-branch
+    # reproduction, not part of the fix.
+    local termux_component ime_attempt
+    termux_component=$(device shell "cmd package resolve-activity --brief com.termux" \
+        2>/dev/null | tr -d '\r' | tail -1)
+    device shell "am force-stop com.termux; am start -n '$termux_component'" \
+        >/dev/null 2>&1
+    sleep 4
+    device shell "input tap 700 1500" >/dev/null 2>&1
+    for ime_attempt in $(seq 1 20); do
+        if device shell dumpsys input_method 2>/dev/null | grep -aq 'mInputShown=true'; then
+            say "  selection diagnostic: Termux IME is up before the launch"
+            break
+        fi
+        sleep 0.5
+    done
+    say "  selection diagnostic: IME state before launch: $(device shell dumpsys input_method 2>/dev/null | grep -a 'mInputShown=' | head -1 | tr -d '\r')"
     launch --ez selection true --ez noIme true
     if ! await "selection:drawn" 20; then
         bad "selection: the demo never drew"

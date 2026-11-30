@@ -304,5 +304,141 @@ class AwaitDumpRowsTests(unittest.TestCase):
         self.assertEqual("ROW-2 filler", values["missing"])
 
 
+class AppRowNodeTests(unittest.TestCase):
+    """The row nodes a tree check counts, read from the app's own tree only."""
+
+    def test_the_window_walk_and_the_preview_do_not_double_the_rows(self):
+        # The dump walks the app's window and then its active root, and the
+        # selection toolbar's preview is another window with its own nodes.
+        # Neither is another row of the app.
+        dump = tree("ROW-1 filler", "ROW-2 filler",
+                    preview="ROW-3 filler\\nROW-4 filler")
+        done = run_helper("dump_app_row_nodes \"$(cat)\"", dump)
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertEqual("2\n", done.stdout)
+
+    def test_a_dump_without_an_active_root_has_no_row_nodes(self):
+        dump = "\n".join([WINDOW_HEADER, rows("ROW-1 filler")])
+        done = run_helper("dump_app_row_nodes \"$(cat)\"; echo end", dump)
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertEqual("0\nend\n", done.stdout)
+
+
+class AwaitDumpRowsAtLeastTests(unittest.TestCase):
+    """The bounded wait for a row count *and* named rows in one dump."""
+
+    def run_wait(self, trees: list[str], wanted: str, minimum: int,
+                 tries: int = 3):
+        with tempfile.TemporaryDirectory() as directory:
+            for number, body in enumerate(trees, 1):
+                Path(directory, f"{number}.txt").write_text(body)
+            Path(directory, "last.txt").write_text(trees[-1])
+            script = "\n".join([
+                "ROW_WAIT_STEP=0",
+                "dump() {",
+                f'    n=$(cat "{directory}/n" 2>/dev/null || echo 0)',
+                "    n=$((n + 1))",
+                f'    echo "$n" > "{directory}/n"',
+                f'    if [ -f "{directory}/$n.txt" ]; then cat "{directory}/$n.txt";',
+                f'    else cat "{directory}/last.txt"; fi',
+                "}",
+                f"await_dump_rows_at_least probe {tries} {minimum} "
+                f"{shlex.quote(wanted)}",
+                "status=$?",
+                'printf "status=%s\\n" "$status"',
+                'printf "dumps=%s\\n" "$ROW_DUMPS"',
+                'printf "nodes=%s\\n" "$ROW_NODES"',
+                'printf "missing=%s\\n" "$ROW_MISSING"',
+                'printf "first=%s\\n" "$(dump_app_row_texts "$ROW_FIRST" | paste -sd, -)"',
+                'printf "last=%s\\n" "$(dump_app_row_texts "$ROW_LAST" | paste -sd, -)"',
+            ])
+            return run_helper(script)
+
+    def parse(self, done: subprocess.CompletedProcess) -> dict[str, str]:
+        self.assertEqual(0, done.returncode, done.stderr)
+        values = {}
+        for line in done.stdout.splitlines():
+            key, _, value = line.partition("=")
+            values[key] = value
+        return values
+
+    MENU = "[File] [Edit] [View] [Help]"
+
+    def eight_rows(self) -> list[str]:
+        return [f"ROW-{n} filler" for n in range(1, 8)] + [self.MENU]
+
+    def test_the_count_and_the_menu_in_the_first_dump_are_a_match(self):
+        values = self.parse(self.run_wait(
+            [tree(*self.eight_rows())], self.MENU, 8))
+        self.assertEqual("0", values["status"])
+        self.assertEqual("1", values["dumps"])
+        self.assertEqual("8", values["nodes"])
+        self.assertEqual("", values["missing"])
+
+    def test_a_short_tree_then_eight_rows_and_the_menu_on_the_third_dump(self):
+        values = self.parse(self.run_wait([
+            tree("ROW-1 filler", "ROW-2 filler", self.MENU),
+            tree("ROW-1 filler", "ROW-2 filler", self.MENU),
+            tree(*self.eight_rows()),
+        ], self.MENU, 8))
+        self.assertEqual("0", values["status"])
+        self.assertEqual("3", values["dumps"])
+        self.assertEqual("8", values["nodes"])
+
+    def test_seven_rows_are_not_enough(self):
+        values = self.parse(self.run_wait(
+            [tree("ROW-1 filler", "ROW-2 filler", "ROW-3 filler",
+                  "ROW-4 filler", "ROW-5 filler", "ROW-6 filler",
+                  self.MENU)],
+            self.MENU, 8))
+        self.assertEqual("1", values["status"])
+        self.assertEqual("7", values["nodes"])
+        self.assertEqual("", values["missing"])
+
+    def test_eight_rows_without_the_menu_never_pass_and_name_the_row(self):
+        values = self.parse(self.run_wait([
+            tree("ROW-1 filler", "ROW-2 filler", "ROW-3 filler",
+                 "ROW-4 filler", "ROW-5 filler", "ROW-6 filler",
+                 "ROW-7 filler", "ROW-8 filler"),
+            tree("ROW-1 filler", "ROW-2 filler", "ROW-3 filler",
+                 "ROW-4 filler", "ROW-5 filler", "ROW-6 filler",
+                 "ROW-7 filler", "ROW-8 filler"),
+        ], self.MENU, 8))
+        self.assertEqual("1", values["status"])
+        self.assertEqual("3", values["dumps"])
+        self.assertEqual("8", values["nodes"])
+        self.assertEqual(self.MENU, values["missing"])
+
+    def test_a_count_split_across_dumps_does_not_pass(self):
+        values = self.parse(self.run_wait([
+            tree("ROW-1 filler", "ROW-2 filler", "ROW-3 filler",
+                 "ROW-4 filler", self.MENU),
+            tree("ROW-5 filler", "ROW-6 filler", "ROW-7 filler",
+                 "ROW-8 filler", self.MENU),
+        ], self.MENU, 8))
+        self.assertEqual("1", values["status"])
+        self.assertEqual("3", values["dumps"])
+        self.assertEqual("5", values["nodes"])
+
+    def test_another_window_does_not_supply_the_missing_rows(self):
+        preview = "\\n".join(f"ROW-{n} filler" for n in range(3, 9))
+        values = self.parse(self.run_wait([
+            tree("ROW-1 filler", "ROW-2 filler", self.MENU, preview=preview),
+            tree("ROW-1 filler", "ROW-2 filler", self.MENU, preview=preview),
+        ], self.MENU, 8))
+        self.assertEqual("1", values["status"])
+        self.assertEqual("3", values["nodes"])
+        self.assertIn(self.MENU, values["last"])
+
+    def test_the_failure_keeps_the_first_and_last_trees_for_the_message(self):
+        values = self.parse(self.run_wait([
+            tree("ROW-1 filler"),
+            tree("ROW-2 filler", "ROW-3 filler"),
+        ], self.MENU, 8))
+        self.assertEqual("1", values["status"])
+        self.assertEqual("ROW-1 filler", values["first"])
+        self.assertEqual("ROW-2 filler,ROW-3 filler", values["last"])
+
+
 if __name__ == "__main__":
     unittest.main()

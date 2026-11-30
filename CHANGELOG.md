@@ -8,9 +8,11 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
 ### Added
 
-- Read-only log panes (first release 0.3.0): `setReadOnly(true)`,
+- Read-only log panes: `setReadOnly(true)`,
   `appendLine(CharSequence)`/`append(CharSequence)`, `setFollowOutput`,
   `scrollToBottom`, `isFollowingOutput`, `setHistoryLimit` and `clear()`. A
   read-only pane has no `InputConnection`, caret or editable accessibility node,
@@ -449,6 +451,7 @@ its own repository. The first standalone version of the library.
 - GPL-3.0-or-later licensing, carried over from the repository it was extracted
   from.
 
-[Unreleased]: https://github.com/MBanucu/android-accessible-terminal/compare/0.2.0...HEAD
+[Unreleased]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.0...HEAD
+[0.3.0]: https://github.com/MBanucu/android-accessible-terminal/compare/0.2.0...0.3.0
 [0.2.0]: https://github.com/MBanucu/android-accessible-terminal/compare/0.1.0...0.2.0
 [0.1.0]: https://github.com/MBanucu/android-accessible-terminal/releases/tag/0.1.0

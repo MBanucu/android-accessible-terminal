@@ -2175,7 +2175,10 @@ test_ime_diagnostic() {
     # Let the show animation finish (the resize/insets land with it), then read
     # the grid the page is reporting while that keyboard is still up.
     sleep 2
-    grid=$(new_evidence "$mark" | grep -a -o '### grid:[0-9]*x[0-9]*' \
+    # The launch cleared the file, so the last grid in it is this page's. A
+    # fix that refuses the shrink writes no new line after the mark, so asking
+    # only for lines after the mark would read "none" as if nothing was known.
+    grid=$(new_evidence 0 | grep -a -o '### grid:[0-9]*x[0-9]*' \
         | tail -1 | sed 's/### grid://')
     say "  ime diagnostic: grid with the IME up: ${grid:-none}"
     case $grid in

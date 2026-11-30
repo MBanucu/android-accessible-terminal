@@ -251,10 +251,16 @@ public final class MainActivity extends Activity {
                     InputMethodManager imm = (InputMethodManager)
                             getSystemService(INPUT_METHOD_SERVICE);
                     if (imm != null) {
-                        imm.showSoftInput(terminal, InputMethodManager.SHOW_IMPLICIT);
+                        imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
                     }
-                    writeEvidence("diag:ime-after-draw");
-                }, 1000);
+                    writeEvidence("diag:ime-after-draw focus=" + terminal.hasFocus());
+                    ui.postDelayed(() -> {
+                        InputMethodManager again = (InputMethodManager)
+                                getSystemService(INPUT_METHOD_SERVICE);
+                        writeEvidence("diag:ime-at-read active="
+                                + (again != null && again.isActive(terminal)));
+                    }, 200);
+                }, 900);
             }
         } else {
             // A terminal is the thing with the cursor: focused, so the IME and

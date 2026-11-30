@@ -38,5 +38,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The feed-to-frame measurement. Exported so samples/perf.sh can start
+             it with adb; it is a diagnostic page like MainActivity, not a second
+             app entry point. It never starts a pty or reads a file. -->
+        <activity
+            android:name=".PerfActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:windowSoftInputMode="adjustNothing"
+            android:label="Native terminal performance">
+        </activity>
     </application>
 </manifest>

@@ -711,6 +711,33 @@ install_apps() {
 
 # --- the suite ------------------------------------------------------------------
 
+# The feed-to-frame record runs before the suite, not after: the suite's last
+# evidence.txt is the artifact finish() collects, and this measurement clears the
+# app. It records numbers and never fails on jitter; only a missing or malformed
+# JSON fails the job, because that means the harness broke rather than the phone.
+run_perf() {
+    log "measuring feed-to-frame latency (80x29, 80x44, 3000-row scroll)"
+    local status
+    set +e
+    ADB=adb ANDROID_SERIAL="$SERIAL" \
+        bash "$ROOT/samples/perf.sh" --apk "$APP_APK" --out "$OUT" \
+        2>&1 | tee "$OUT/perf.txt"
+    status=${PIPESTATUS[0]}
+    set -e
+    [ "$status" -eq 0 ] \
+        || die "samples/perf.sh failed (exit $status); see $OUT/perf.txt"
+    python3 - "$OUT/perf.json" <<'PY' | tee -a "$OUT/perf.txt"
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    result = json.load(handle)
+print("perf-json: " + json.dumps(result, separators=(",", ":")))
+PY
+    grep -q '"complete":true' "$OUT/perf.json" \
+        || die "$OUT/perf.json is not complete"
+}
+
 run_suite() {
     local -a cmd=(bash "$SUITE")
     [ "$RECORD" = 1 ] || cmd+=(--no-record)
@@ -864,6 +891,7 @@ main() {
         check_native_load
     fi
 
+    run_perf
     run_suite
     log "ok: samples/e2e.sh passed on API $API $ABI"
 }

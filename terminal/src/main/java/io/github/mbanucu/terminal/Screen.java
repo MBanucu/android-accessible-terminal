@@ -180,6 +180,45 @@ final class Screen implements EscapeParser.Handler {
         return dropped;
     }
 
+    /**
+     * Drops the history and the grid, homes the cursor and clears SGR.
+     *
+     * <p>This is the view's {@code clear()} for a read-only log: it is not a
+     * program's ED 2 + ED 3, which leave the cursor and the attributes where the
+     * program put them. The alternate buffer keeps its contents when it is not
+     * the one being drawn into; a program that owns it will repaint.
+     */
+    void clear() {
+        scrollback.clear();
+        for (int row = 0; row < rows; row++) {
+            Arrays.fill(main[row], Cell.BLANK);
+            Arrays.fill(alt[row], Cell.BLANK);
+            Arrays.fill(mainFg[row], 0);
+            Arrays.fill(altFg[row], 0);
+            Arrays.fill(mainBg[row], 0);
+            Arrays.fill(altBg[row], 0);
+            Arrays.fill(mainAttr[row], 0);
+            Arrays.fill(altAttr[row], 0);
+        }
+        Arrays.fill(mainWrapped, false);
+        Arrays.fill(altWrapped, false);
+        cursorRow = 0;
+        cursorCol = 0;
+        savedRow = 0;
+        savedCol = 0;
+        wrapPending = false;
+        lastCell = Cell.BLANK;
+        scrollTop = 0;
+        scrollBottom = rows - 1;
+        bottomAnchored = false;
+        sgr.reset();
+    }
+
+    /** Bounds the scrollback, keeping the newest rows; 0 keeps no history. */
+    void setHistoryLimit(int lines) {
+        scrollback.setLimit(lines);
+    }
+
     private static String[][] copy(String[][] from, int fromCols, int fromRows, int toCols,
             int toRows, int shift) {
         String[][] to = new String[toRows][toCols];

@@ -93,7 +93,7 @@ CHECKS_RUN=0
 # test/timings.sh takes this list as the run's order and names the check in
 # progress from it; a name that is out of place makes the estimate claim the run
 # is somewhere it is not.
-CHECKS="cursor cursor-escapes colour tui tui-echo tui-caret tui-blink tui-bg tui-symbols tui-modes pty pty-flags pty-raw tty-tabs tty-scroll tty-edit tty-graphemes selection tty-typing tui-fast-typing tui-fast-typing-load resize rows session session-resize"
+CHECKS="cursor cursor-escapes colour tui tui-echo tui-caret tui-blink tui-bg tui-symbols tui-modes pty pty-flags pty-raw tty-tabs tty-scroll tty-edit tty-graphemes selection tty-typing tui-fast-typing tui-fast-typing-load resize rows session session-resize log"
 FAIL=0
 FAIL_COUNT=0
 
@@ -734,6 +734,13 @@ gesture() { # from to milliseconds
 selection_action() { # state|copy|copy-all
     device shell "am broadcast -p $APP -a $APP.action.SELECTION \
         --es selectionAction '$1'" >/dev/null 2>&1
+}
+
+# Drives the read-only log page through the sample's own receiver.
+log_action() { # pause|resume|append|scrollBottom|state|clear [count]
+    local action=$1 count=${2:-}
+    device shell "am broadcast -p $APP -a $APP.action.LOG \
+        --es logAction '$action'${count:+ --ei logCount $count}" >/dev/null 2>&1
 }
 
 # Shortens the app's own terminal view, the way the keyboard does. The display's
@@ -2146,6 +2153,258 @@ test_selection_and_copy() {
     fi
 }
 
+# --- a read-only log pane ------------------------------------------------------
+
+test_read_only_log() {
+    # The page is a display: the launch default keeps the IME down, so a tap
+    # that opened a keyboard would be this view asking for one, not the window.
+    launch --ez log true
+    if ! await "log:drawn" 30; then
+        bad "log: the demo never drew its first lines"
+        return
+    fi
+
+    local summary rows actions mark state_line scroll_before scroll_after
+    local following read_only text_editor connection shown i
+    local tree line last_line bounds last_bounds left top right bottom
+    local last_left last_top last_right last_bottom cols cell_width row_height
+    local tap_x tap_y from_y to_y top_before top_after
+    local row_text word selected_b64 selected clipboard_b64 clipboard
+
+    # The accessibility tree a screen reader gets: rows, and no editable prompt.
+    # A launch makes the service re-walk the view, so the summary is waited for
+    # the rows rather than read once into the gap before the first screen.
+    if ! await_rows 5 15; then
+        bad "log: the tree never showed the a11y rows"
+        return
+    fi
+    summary=$(inspect e2e-log)
+    rows=$(printf '%s\n' "$summary" | sed -n 's/^rows=//p')
+    actions=$(printf '%s\n' "$summary" | sed -n 's/^prompt\.actions=//p')
+    [ "${rows:-0}" -ge 5 ] \
+        && ok "log: the read-only tree has $rows row nodes" \
+        || bad "log: the read-only tree has only ${rows:-0} row nodes"
+    if printf '%s\n' "$summary" | grep -aq '^prompt\.'; then
+        bad "log: the read-only tree still has an editable prompt (actions '$actions')"
+    else
+        ok "log: the read-only tree has no editable prompt node"
+    fi
+
+    # Ask the view itself, not only the tree: no editor and no connection are
+    # the two answers that keep an IME from attaching.
+    mark=$(evidence_bytes)
+    log_action state
+    if ! await_after "log:state" "$mark" 6; then
+        bad "log: the pane did not report its state"
+        return
+    fi
+    state_line=$(new_evidence "$mark" | grep -a '^### log:state' | tail -1)
+    read_only=$(printf '%s\n' "$state_line" | sed -n 's/.*readOnly=\([^ ]*\).*/\1/p')
+    text_editor=$(printf '%s\n' "$state_line" | sed -n 's/.*textEditor=\([^ ]*\).*/\1/p')
+    connection=$(printf '%s\n' "$state_line" \
+        | sed -n 's/.*inputConnection=\([^ ]*\).*/\1/p')
+    if [ "$read_only" = true ] && [ "$text_editor" = false ] \
+            && [ "$connection" = false ]; then
+        ok "log: the view is read-only, not a text editor, and builds no InputConnection"
+    else
+        bad "log: readOnly=$read_only textEditor=$text_editor inputConnection=$connection"
+    fi
+
+    # A tap on a row: the path that focuses the prompt on an editable view.
+    if ! await_dump_rows_at_least e2e-log-tap 8 5 'LOG-'; then
+        bad "log: no LOG- rows in the accessibility tree"
+        return
+    fi
+    tree=$ROW_TREE
+    line=$(app_tree "$tree" | grep -aF 'bounds=' | grep -aF 'LOG-' | head -1)
+    last_line=$(app_tree "$tree" | grep -aF 'bounds=' | grep -aF 'LOG-' | tail -1)
+    bounds=$(printf '%s\n' "$line" | sed -n \
+        's/.*bounds=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p')
+    last_bounds=$(printf '%s\n' "$last_line" | sed -n \
+        's/.*bounds=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p')
+    cols=$(evidence | grep -a '^### grid:' | tail -1 | sed 's/.*grid://; s/x.*//')
+    if [ -z "$bounds" ] || [ -z "$last_bounds" ] || [ -z "$cols" ] || [ "$cols" -le 0 ]; then
+        bad "log: the demo rows or the grid are missing"
+        return
+    fi
+    read -r left top right bottom <<< "$bounds"
+    read -r last_left last_top last_right last_bottom <<< "$last_bounds"
+    cell_width=$(( (right - left) / cols ))
+    row_height=$(( bottom - top ))
+    [ "$cell_width" -gt 0 ] || cell_width=1
+    [ "$row_height" -gt 0 ] || row_height=1
+    # Inside the word, not on the screen's left edge: an edge press can be the
+    # system's back gesture.
+    tap_x=$((left + cell_width * 2))
+    tap_y=$((top + row_height / 2))
+    gesture "$tap_x,$tap_y" "$((tap_x + 1)),$tap_y" 60 >/dev/null 2>&1
+    sleep 1
+    shown=$(device shell dumpsys input_method 2>/dev/null \
+        | sed -n 's/.*mInputShown=\([a-z]*\).*/\1/p' | head -1)
+    [ "$shown" = false ] \
+        && ok "log: a tap on a log row did not open the IME" \
+        || bad "log: a tap opened the IME (mInputShown=${shown:-unknown})"
+
+    # Pause the grower so the reader's row is fixed, then scroll back with a
+    # finger and append output under it.
+    mark=$(evidence_bytes)
+    log_action pause
+    if ! await_after "log:paused" "$mark" 6; then
+        bad "log: the demo did not pause"
+        return
+    fi
+    # A finger moving down pulls older rows into view, the direction the
+    # selection check's fling uses. It starts a quarter of the way down, not on
+    # the top row: a downward gesture from the very top edge is the system's
+    # notification shade, not the app's scroll. The state is polled because a
+    # fling settles over several frames and one early read can still say zero.
+    from_y=$((top + row_height / 2 + (last_top - top) / 4))
+    to_y=$((top + row_height / 2 + (last_top - top) * 3 / 4))
+    gesture "$((left + (right - left) / 2)),$from_y" \
+        "$((left + (right - left) / 2)),$to_y" 120 >/dev/null 2>&1
+    scroll_before=0
+    for i in 1 2 3 4 5 6 7 8; do
+        mark=$(evidence_bytes)
+        log_action state
+        if await_after "log:state" "$mark" 3; then
+            state_line=$(new_evidence "$mark" | grep -a '^### log:state' | tail -1)
+            scroll_before=$(printf '%s\n' "$state_line" \
+                | sed -n 's/^### log:state line=[0-9]* scroll=\([0-9]*\).*/\1/p')
+            following=$(printf '%s\n' "$state_line" \
+                | sed -n 's/.*following=\([^ ]*\).*/\1/p')
+            [ "${scroll_before:-0}" -gt 0 ] && break
+        fi
+    done
+    if [ "${scroll_before:-0}" -gt 0 ] && [ "$following" = false ]; then
+        ok "log: a finger scroll moved the offset to $scroll_before and paused following"
+    else
+        bad "log: the scroll left offset '${scroll_before:-0}' following '$following'"
+        return
+    fi
+
+    if ! await_dump_rows_at_least e2e-log-scrolled 8 3 'LOG-'; then
+        bad "log: the scrolled tree lost its rows"
+        return
+    fi
+    top_before=$(dump_app_row_texts "$ROW_TREE" | head -1)
+
+    mark=$(evidence_bytes)
+    log_action append 20
+    if ! await_after "log:appended-now" "$mark" 8; then
+        bad "log: the append did not report back"
+        return
+    fi
+    mark=$(evidence_bytes)
+    log_action state
+    if ! await_after "log:state" "$mark" 6; then
+        bad "log: the pane did not report its state after the append"
+        return
+    fi
+    state_line=$(new_evidence "$mark" | grep -a '^### log:state' | tail -1)
+    scroll_after=$(printf '%s\n' "$state_line" \
+        | sed -n 's/^### log:state line=[0-9]* scroll=\([0-9]*\).*/\1/p')
+    following=$(printf '%s\n' "$state_line" | sed -n 's/.*following=\([^ ]*\).*/\1/p')
+    if [ "${scroll_after:-0}" -eq $((scroll_before + 20)) ] && [ "$following" = false ]; then
+        ok "log: 20 appended rows moved the offset with the log ($scroll_before -> $scroll_after)"
+    else
+        bad "log: after 20 appends offset '${scroll_after:-0}' following '$following'"
+    fi
+
+    if ! await_dump_rows_at_least e2e-log-after-append 8 3 'LOG-'; then
+        bad "log: the tree lost its rows after the append"
+        return
+    fi
+    top_after=$(dump_app_row_texts "$ROW_TREE" | head -1)
+    [ "$top_after" = "$top_before" ] \
+        && ok "log: output under a scrolled reader left the top row '$top_after'" \
+        || bad "log: the append yanked the reader from '$top_before' to '$top_after'"
+
+    # Returning to the bottom follows the live end again.
+    mark=$(evidence_bytes)
+    log_action scrollBottom
+    if ! await_after "log:scroll-bottom" "$mark" 6; then
+        bad "log: scrollToBottom did not report back"
+        return
+    fi
+    mark=$(evidence_bytes)
+    log_action state
+    if ! await_after "log:state" "$mark" 6; then
+        bad "log: the pane did not report its state at the bottom"
+        return
+    fi
+    state_line=$(new_evidence "$mark" | grep -a '^### log:state' | tail -1)
+    scroll_after=$(printf '%s\n' "$state_line" \
+        | sed -n 's/^### log:state line=[0-9]* scroll=\([0-9]*\).*/\1/p')
+    following=$(printf '%s\n' "$state_line" | sed -n 's/.*following=\([^ ]*\).*/\1/p')
+    if [ "${scroll_after:-1}" -eq 0 ] && [ "$following" = true ]; then
+        ok "log: scrollToBottom returned to offset 0 and resumed following"
+    else
+        bad "log: scrollToBottom left offset '${scroll_after:-?}' following '$following'"
+    fi
+
+    # Copy: the long press and the copy action still work on a log row.
+    if ! await_dump_rows_at_least e2e-log-copy 8 5 'LOG-'; then
+        bad "log: no LOG- rows to select at the bottom"
+        return
+    fi
+    line=$(app_tree "$ROW_TREE" | grep -aF 'bounds=' | grep -aF 'LOG-' | head -1)
+    bounds=$(printf '%s\n' "$line" | sed -n \
+        's/.*bounds=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p')
+    row_text=$(printf '%s\n' "$line" | sed -n 's/.* text=\(.*\) desc=.*/\1/p')
+    if [ -z "$bounds" ] || [ -z "$row_text" ]; then
+        bad "log: the row to copy has no text or bounds"
+        return
+    fi
+    read -r left top right bottom <<< "$bounds"
+    cell_width=$(( (right - left) / cols ))
+    row_height=$(( bottom - top ))
+    [ "$cell_width" -gt 0 ] || cell_width=1
+    [ "$row_height" -gt 0 ] || row_height=1
+    word=$(printf '%s' "$row_text" | awk '{ print $1 }')
+    tap_x=$((left + cell_width * 2))
+    tap_y=$((top + row_height / 2))
+    gesture "$tap_x,$tap_y" "$((tap_x + 1)),$tap_y" 800 >/dev/null 2>&1
+    mark=$(evidence_bytes)
+    selection_action state
+    if ! await_after "selection:state" "$mark" 6; then
+        bad "log: the long press did not report a selection"
+        return
+    fi
+    state_line=$(new_evidence "$mark" | grep -a '^### selection:state' | tail -1)
+    selected_b64=$(printf '%s\n' "$state_line" | sed -n 's/.* selected=//p')
+    selected=$(printf '%s' "$selected_b64" | base64 -d 2>/dev/null)
+    [ "$selected" = "$word" ] \
+        && ok "log: a long press selected '$word' in the log" \
+        || bad "log: the long press selected '$selected', not '$word'"
+
+    mark=$(evidence_bytes)
+    selection_action copy
+    if ! await_after "selection:copy " "$mark" 6; then
+        bad "log: copy produced no answer"
+        return
+    fi
+    state_line=$(new_evidence "$mark" | grep -a '^### selection:copy ' | tail -1)
+    clipboard_b64=$(printf '%s\n' "$state_line" | sed -n 's/.* clipboard=\([^ ]*\).*/\1/p')
+    clipboard=$(printf '%s' "$clipboard_b64" | base64 -d 2>/dev/null)
+    [ "$clipboard" = "$word" ] \
+        && ok "log: copy holds exactly '$word'" \
+        || bad "log: the clipboard holds '$clipboard', not '$word'"
+
+    # clear() drops the grid and the history, and the pane can grow again.
+    mark=$(evidence_bytes)
+    log_action clear
+    if ! await_after "log:cleared" "$mark" 6; then
+        bad "log: clear did not report back"
+        return
+    fi
+    state_line=$(new_evidence "$mark" | grep -a '^### log:cleared' | tail -1)
+    scroll_after=$(printf '%s\n' "$state_line" \
+        | sed -n 's/^### log:cleared line=[0-9]* scroll=\([0-9]*\).*/\1/p')
+    [ "${scroll_after:-1}" -eq 0 ] \
+        && ok "log: clear returned the pane to an empty grid" \
+        || bad "log: clear left offset '${scroll_after:-?}'"
+}
+
 # --- typing under load ---------------------------------------------------------
 
 # One ACTION_SET_TEXT and Enter, with no retry: this check counts what the
@@ -2423,6 +2682,7 @@ check resize test_grid_resize_reaches_the_pty
 check rows test_rows_and_events
 check session test_service_types_into_a_termux_session
 check session-resize test_session_resize_follows_the_view
+check log test_read_only_log
 
 # The recording ends with the last check: the gate and the summary are not
 # pictures of the app. With --video this also ends the stream and checks the file.

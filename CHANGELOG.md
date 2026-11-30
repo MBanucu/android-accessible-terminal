@@ -8,6 +8,17 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- Read-only log panes (first release 0.3.0): `setReadOnly(true)`,
+  `appendLine(CharSequence)`/`append(CharSequence)`, `setFollowOutput`,
+  `scrollToBottom`, `isFollowingOutput`, `setHistoryLimit` and `clear()`. A
+  read-only pane has no `InputConnection`, caret or editable accessibility node,
+  refuses `ACTION_SET_TEXT`, and keeps touch scroll, selection, the handles and
+  copy. `appendLine` turns a bare `\n` into CR LF and honours ANSI colour through
+  the same parser as `feed`; history follows the bottom until a reader scrolls
+  up.
+
 ### Fixed
 
 - The native terminal sample recreates its evidence directory before every

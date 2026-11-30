@@ -83,6 +83,18 @@ public final class MainActivity extends Activity {
     public static final String ACTION_SELECTION =
             "io.github.mbanucu.samples.nativeterminal.action.SELECTION";
 
+    /**
+     * Drives the read-only log page.
+     *
+     * <p>{@code --es logAction pause|resume|append|scrollBottom|state|clear}
+     * stops the timer, starts it again, appends a batch, returns to the bottom,
+     * writes the scroll/follow state, or clears the pane. The log appends on its
+     * own otherwise, so a check can watch it grow and scroll it under the
+     * reader. Exported for the same diagnostic reason as {@link #ACTION_RESIZE}.
+     */
+    public static final String ACTION_LOG =
+            "io.github.mbanucu.samples.nativeterminal.action.LOG";
+
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final StringBuilder transcript = new StringBuilder();
     private TerminalView terminal;
@@ -98,6 +110,11 @@ public final class MainActivity extends Activity {
     private volatile int gridCols = 80;
     /** Whether touches are recorded; only the selection check needs them. */
     private volatile boolean touchEvidence;
+    /** The read-only log page: its line counter, timer and pause flag. */
+    private volatile boolean logMode;
+    private int logLine;
+    private int logTicks;
+    private boolean logPaused;
     /** Whether the session has produced any output yet, which is its prompt. */
     private volatile boolean sawOutput;
     private volatile boolean evidenceLogged;
@@ -132,6 +149,8 @@ public final class MainActivity extends Activity {
             // check never sends one: the fills stay where the first draw put
             // them, so the IME would only crop them.
             "background",
+            // A read-only pane asks for no keyboard at all.
+            "log",
     };
 
     /** Whether {@code intent} launches a one-shot page from {@link #ONE_SHOT_PAGES}. */
@@ -157,14 +176,17 @@ public final class MainActivity extends Activity {
         IntentFilter resizes = new IntentFilter(ACTION_RESIZE);
         IntentFilter dumps = new IntentFilter(ACTION_DUMP);
         IntentFilter selections = new IntentFilter(ACTION_SELECTION);
+        IntentFilter logs = new IntentFilter(ACTION_LOG);
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             registerReceiver(resizeReceiver, resizes, Context.RECEIVER_EXPORTED);
             registerReceiver(dumpReceiver, dumps, Context.RECEIVER_EXPORTED);
             registerReceiver(selectionReceiver, selections, Context.RECEIVER_EXPORTED);
+            registerReceiver(logReceiver, logs, Context.RECEIVER_EXPORTED);
         } else {
             registerReceiver(resizeReceiver, resizes);
             registerReceiver(dumpReceiver, dumps);
             registerReceiver(selectionReceiver, selections);
+            registerReceiver(logReceiver, logs);
         }
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -310,6 +332,8 @@ public final class MainActivity extends Activity {
                 && getIntent().getBooleanExtra("graphemes", false);
         boolean selectionDemo = getIntent() != null
                 && getIntent().getBooleanExtra("selection", false);
+        boolean log = getIntent() != null
+                && getIntent().getBooleanExtra("log", false);
         // The touch log is for the check that presses a word, and a screen
         // snapshot per finger is not what typing under load should pay for.
         touchEvidence = selectionDemo;
@@ -372,6 +396,8 @@ public final class MainActivity extends Activity {
             startTui("tty-graphemes.py", "tty-graphemes");
         } else if (selectionDemo) {
             startSelectionDemo();
+        } else if (log) {
+            startLogDemo();
         } else if (typing) {
             startTui("tty-typing.py", "tty-typing");
         } else if (tuiTypingLoad) {
@@ -475,6 +501,108 @@ public final class MainActivity extends Activity {
         @Override
         public void onReceive(Context from, Intent intent) {
             writeEvidence("dump cursor=" + (terminal == null ? "?" : terminal.cursor()));
+        }
+    };
+
+    /**
+     * The read-only log page: a growing transcript with no prompt and no IME.
+     *
+     * <p>It appends one line at a time so the lines are whole from the first
+     * frame, starts a history deep enough for a fling, and keeps appending so a
+     * check can scroll up and watch output arrive under the reader. The timer is
+     * pausable so the copy check is not racing it.
+     */
+    private void startLogDemo() {
+        logMode = true;
+        status.setText("read-only log");
+        terminal.setReadOnly(true);
+        terminal.setHistoryLimit(400);
+        terminal.clear();
+        ui.postDelayed(() -> {
+            for (int i = 0; i < 120; i++) {
+                appendLogLine();
+            }
+            writeEvidence("log:drawn lines=" + logLine
+                    + " readOnly=" + terminal.isReadOnly());
+            logPaused = false;
+            ui.removeCallbacks(logTick);
+            ui.postDelayed(logTick, 300);
+        }, 400);
+    }
+
+    /** One line of the demo log: a stable word, then a status, every tenth green. */
+    private void appendLogLine() {
+        logLine++;
+        String line = "LOG-" + String.format(java.util.Locale.US, "%06d", logLine)
+                + " tick status=ok";
+        if (logLine % 10 == 0) {
+            terminal.appendLine("\u001b[32m" + line + "\u001b[0m");
+        } else {
+            terminal.appendLine(line);
+        }
+    }
+
+    /** The log's growth timer; a write of its state every fifth line. */
+    private final Runnable logTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!logMode || logPaused) {
+                return;
+            }
+            appendLogLine();
+            logTicks++;
+            if (logTicks % 5 == 0) {
+                writeEvidence("log:appended " + logFields());
+            }
+            ui.postDelayed(this, 300);
+        }
+    };
+
+    /** The fields a log check reads: scroll, follow, read-only and IME answers. */
+    private String logFields() {
+        boolean connection = terminal.onCreateInputConnection(
+                new android.view.inputmethod.EditorInfo()) != null;
+        return "line=" + logLine
+                + " scroll=" + terminal.scrollOffset()
+                + " following=" + terminal.isFollowingOutput()
+                + " readOnly=" + terminal.isReadOnly()
+                + " textEditor=" + terminal.onCheckIsTextEditor()
+                + " inputConnection=" + connection;
+    }
+
+    /** Drives the log page from adb; see {@link #ACTION_LOG}. */
+    private final BroadcastReceiver logReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context from, Intent intent) {
+            if (terminal == null || intent == null) {
+                return;
+            }
+            String action = intent.getStringExtra("logAction");
+            if ("pause".equals(action)) {
+                logPaused = true;
+                ui.removeCallbacks(logTick);
+                writeEvidence("log:paused " + logFields());
+            } else if ("resume".equals(action)) {
+                logPaused = false;
+                ui.removeCallbacks(logTick);
+                ui.postDelayed(logTick, 300);
+                writeEvidence("log:resumed " + logFields());
+            } else if ("append".equals(action)) {
+                int count = Math.max(1, intent.getIntExtra("logCount", 10));
+                for (int i = 0; i < count; i++) {
+                    appendLogLine();
+                }
+                writeEvidence("log:appended-now " + logFields());
+            } else if ("scrollBottom".equals(action)) {
+                terminal.scrollToBottom();
+                writeEvidence("log:scroll-bottom " + logFields());
+            } else if ("clear".equals(action)) {
+                terminal.clear();
+                logLine = 0;
+                writeEvidence("log:cleared " + logFields());
+            } else {
+                writeEvidence("log:state " + logFields());
+            }
         }
     };
 
@@ -1381,6 +1509,8 @@ public final class MainActivity extends Activity {
         unregisterReceiver(resizeReceiver);
         unregisterReceiver(dumpReceiver);
         unregisterReceiver(selectionReceiver);
+        unregisterReceiver(logReceiver);
+        ui.removeCallbacks(logTick);
         int fd = master;
         master = -1;
         if (fd >= 0) {

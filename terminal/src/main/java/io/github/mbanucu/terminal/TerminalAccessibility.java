@@ -16,8 +16,10 @@ import android.view.inputmethod.InputMethodManager;
  * Publishes the view's rows and prompt to accessibility services.
  *
  * <p>One virtual child per non-blank visible row, with an id fixed by row
- * position so focus survives a repaint, and one editable prompt node that
- * accepts {@code ACTION_SET_TEXT} and the IME's {@code InputConnection}. The
+ * position so focus survives a repaint, and, when the view is editable, one
+ * prompt node that accepts {@code ACTION_SET_TEXT} and the IME's
+ * {@code InputConnection}. A read-only log pane has the rows and the selection
+ * actions but no prompt, so a screen reader is never offered a keyboard. The
  * view keeps drawing and input handling; this class owns the tree, the events
  * and the announcement timer.
  */
@@ -119,7 +121,7 @@ final class TerminalAccessibility {
                 return hostNode();
             }
             if (virtualViewId == INPUT_NODE) {
-                return inputNode();
+                return readOnly() ? null : inputNode();
             }
             int row = virtualViewId - FIRST_ROW_ID;
             if (row >= 0 && row < screen.rows() && !viewport.line(row).isEmpty()) {
@@ -134,7 +136,7 @@ final class TerminalAccessibility {
                 return performHostAction(action, arguments);
             }
             if (virtualViewId == INPUT_NODE) {
-                return promptAction(action, arguments);
+                return !readOnly() && promptAction(action, arguments);
             }
             int row = virtualViewId - FIRST_ROW_ID;
             if (row < 0 || row >= screen.rows()) {
@@ -145,7 +147,8 @@ final class TerminalAccessibility {
 
         @Override
         public AccessibilityNodeInfo findFocus(int focus) {
-            if (focus == AccessibilityNodeInfo.FOCUS_INPUT && view.hasFocus()) {
+            if (focus == AccessibilityNodeInfo.FOCUS_INPUT && !readOnly()
+                    && view.hasFocus()) {
                 return inputNode();
             }
             if (focus == AccessibilityNodeInfo.FOCUS_ACCESSIBILITY
@@ -257,7 +260,9 @@ final class TerminalAccessibility {
                 info.addChild(view, FIRST_ROW_ID + row);
             }
         }
-        info.addChild(view, INPUT_NODE);
+        if (!readOnly()) {
+            info.addChild(view, INPUT_NODE);
+        }
     }
 
     /**
@@ -371,6 +376,9 @@ final class TerminalAccessibility {
     }
 
     boolean focusForTyping() {
+        if (readOnly()) {
+            return false;
+        }
         view.requestFocus();
         InputMethodManager imm = view.getContext().getSystemService(
                 InputMethodManager.class);
@@ -384,6 +392,10 @@ final class TerminalAccessibility {
 
     /** The prompt node: editable, and the only way a service can run a line. */
     private boolean promptAction(int action, Bundle arguments) {
+        if (readOnly()) {
+            // A log pane must refuse, not mutate, even if a stale node is asked.
+            return false;
+        }
         if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
             String value = setTextValue(arguments);
             // A screen reader that sets text ending in a newline means "run
@@ -515,6 +527,11 @@ final class TerminalAccessibility {
         node.addAction(AccessibilityNodeInfo.ACTION_FOCUS);
         node.addAction(AccessibilityNodeInfo.ACTION_PASTE);
         return node;
+    }
+
+    /** True while the view is a log pane: no prompt node, no editing actions. */
+    private boolean readOnly() {
+        return view.isReadOnly();
     }
 
     private Rect viewBounds() {

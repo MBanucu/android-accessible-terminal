@@ -410,6 +410,7 @@ class SampleSourceTests(unittest.TestCase):
         "gridProbe", "opencodeEntry", "recordEntry", "replayTermux", "replay",
         "selection", "symbols", "modes", "colors", "cursor", "fake",
         "tabs", "scroll", "edit", "graphemes", "ptyFlags", "background",
+        "log",
     }
     # Pages whose subject is typed input, so they keep the keyboard: the shell,
     # the interactive TUIs and the Termux sessions. `ptyRaw` is here because

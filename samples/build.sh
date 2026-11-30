@@ -61,86 +61,10 @@ TERMUX_RESULT_VERSION=${TERMUX_RESULT_VERSION:-0.1.0}
 # hand it to d8 as a jar to dex (the tool's --classpath and --include). The sha1
 # check is not ceremony: the build is taking code from the network instead of
 # from this checkout, so it verifies it got the artifact the repository
-# advertises.
-fetch_published() { # group artifact version extension destination
-    local group=$1 artifact=$2 version=$3 extension=$4 dest=$5
-    local dir
-    dir=$(dirname "$dest")
-    # A shared CI egress IP gets 429 from repo1 often enough that a single
-    # download is not reliable. Try Google's Maven Central mirror first, then
-    # the canonical host; each URL is retried and the checksum is still from
-    # the same repository that served the artifact.
-    local bases=(
-        https://maven-central.storage-download.googleapis.com/maven2
-        https://repo1.maven.org/maven2
-    )
-    local base='' ok=''
-    echo "== $artifact $version: Maven Central ==" >&2
-    mkdir -p "$dir"
-    # Every step is checked rather than trusted to `set -e`: a command
-    # substitution runs with errexit cleared, so inside one a failed download
-    # would fall through and leave this function returning a path to nothing.
-    for base in "${bases[@]}"; do
-        if curl --fail --silent --show-error --location \
-                --retry 4 --retry-delay 2 --retry-max-time 60 \
-                -o "$dest" \
-                "$base/${group//.//}/$artifact/$version/$artifact-$version.$extension"; then
-            ok=1
-            break
-        fi
-        echo "$artifact $version is not at $base" >&2
-    done
-    if [ -z "$ok" ]; then
-        rm -f "$dest"
-        rmdir "$dir" 2>/dev/null || true
-        return 1
-    fi
-    local want got
-    if ! want=$(curl --fail --silent --show-error --location \
-            --retry 4 --retry-delay 2 --retry-max-time 60 \
-            "$base/${group//.//}/$artifact/$version/$artifact-$version.$extension.sha1"); then
-        echo "$artifact-$version.$extension: the repository publishes no sha1" >&2
-        rm -f "$dest"
-        return 1
-    fi
-    got=$(sha1sum "$dest" | cut -d' ' -f1)
-    if [ "$want" != "$got" ]; then
-        echo "$artifact-$version.$extension: sha1 $got, repository says $want" >&2
-        rm -f "$dest"
-        return 1
-    fi
-}
-
-fetch_aar() {
-    local group=$1 artifact=$2 version=$3
-    local dir=$here/out/m2/${group//.//}/$artifact/$version
-    local aar=$dir/$artifact-$version.aar
-    local jar=$dir/$artifact-$version-classes.jar
-    if [ ! -f "$jar" ]; then
-        fetch_published "$group" "$artifact" "$version" aar "$aar" || return 1
-        if ! python3 - "$aar" "$jar" <<'EOF'
-import sys, zipfile
-with zipfile.ZipFile(sys.argv[1]) as aar, open(sys.argv[2], 'wb') as jar:
-    jar.write(aar.read('classes.jar'))
-EOF
-        then
-            echo "$artifact-$version.aar: no classes.jar inside" >&2
-            rm -f "$jar"
-            return 1
-        fi
-    fi
-    printf '%s' "$jar"
-}
-
-fetch_jar() {
-    local group=$1 artifact=$2 version=$3
-    local dir=$here/out/m2/${group//.//}/$artifact/$version
-    local jar=$dir/$artifact-$version.jar
-    if [ ! -f "$jar" ]; then
-        fetch_published "$group" "$artifact" "$version" jar "$jar" || return 1
-    fi
-    printf '%s' "$jar"
-}
+# advertises. The fetch itself lives in samples/published.sh so its retry and
+# mirror policy can be tested without running a build.
+# shellcheck source=samples/published.sh
+. "$here/published.sh"
 
 # The tool's dex command takes one input and one classpath file, so related jars
 # are merged into the one the tool is given. d8 still runs inside the tool; this

@@ -85,13 +85,13 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as dest:
 EOF
 }
 
-# 0.5.1 is the first release whose control surface and UI service are used
-# here: the suite records the run, writes the UI recording and dispatches
-# selection gestures through the embedded copy. The control surface is a
-# separate published AAR, and the screenstream classes reference it, so both
+# 0.5.1 was the first release whose control surface and UI service are used
+# here; 0.6.1 is the current pin. The suite records the run, writes the UI
+# recording and dispatches selection gestures through the embedded copy. The
+# control surface is a separate published AAR, and the screenstream classes reference it, so both
 # jars are merged into the one the tool is given: apkbuild also forwards its
 # classpath to d8, and d8 does not accept a colon-separated path there.
-stream_version=${SCREENSTREAM_VERSION:-0.5.1}
+stream_version=${SCREENSTREAM_VERSION:-0.6.1}
 if ! stream=$(fetch_aar io.github.mbanucu screenstream "$stream_version"); then
     echo "could not get screenstream $stream_version from Maven Central" >&2
     exit 1

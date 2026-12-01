@@ -8,6 +8,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- The sample and accessibility probe pin screenstream 0.6.1. It installs the
+  pinned APK without tripping Play Protect and sends `ui_sequence` as
+  `content call --arg`; the recording contract is unchanged.
+
 ## [0.3.1] - 2026-12-01
 
 ### Added

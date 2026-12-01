@@ -8,6 +8,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- The sample and accessibility probe pin screenstream 0.6.2. Its client grants
+  `ACCESS_RESTRICTED_SETTINGS` before enabling the UI service on Android 13+,
+  so a fresh sideload records instead of stopping with `ui=off`.
+
 ## [0.3.2] - 2026-12-01
 
 ### Changed

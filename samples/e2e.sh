@@ -56,7 +56,7 @@ STREAM_CONTROL=content://$PROBE.screenstream
 # The embedded dependency's release, not the probe's version. a11y-probe/build.sh
 # pins the same number; a run that overrode one without the other names the file
 # it recorded with in run.json.
-STREAM_VERSION=${SCREENSTREAM_VERSION:-0.6.1}
+STREAM_VERSION=${SCREENSTREAM_VERSION:-0.6.2}
 PROBE_VERSION=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' \
     "$(cd "$(dirname "$0")" && pwd)/../a11y-probe/AndroidManifest.xml" | head -n 1)
 # The stream is its own repository and its own package; the probe only depends on

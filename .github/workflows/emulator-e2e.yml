@@ -42,9 +42,9 @@ jobs:
     env:
       EMULATOR_OUT: ${{ github.workspace }}/out/emulator
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -64,7 +64,7 @@ jobs:
       # Both m2 roots are cached: samples/out/m2 for the Termux artifacts and
       # a11y-probe's out/m2 for screenstream. The AVD and the built APKs are not.
       - name: Cache the published sample artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             samples/out/m2
@@ -102,7 +102,7 @@ jobs:
       # not cache the AVD: the boot is a few minutes, and disk is tighter than
       # the time it would save.
       - name: Cache the Termux debug APK
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/aat-emulator-e2e/termux-app_v0.118.3+github-debug_universal.apk
           key: termux-app-v0.118.3-github-debug-universal
@@ -116,7 +116,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Boot API 35 x86_64 and run samples/e2e.sh
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
           api-level: 35
           target: google_apis
@@ -153,7 +153,7 @@ jobs:
       # that the job actually ran.
       - name: Upload the emulator evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: emulator-e2e-${{ github.run_id }}
           path: |

@@ -41,7 +41,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # github.workflow_sha, not github.sha: a `release` event runs the
           # workflow from the default branch, while github.sha is the tagged
@@ -78,19 +78,19 @@ jobs:
     env:
       VERSION: ${{ needs.guard.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The ref the guard just accepted, so the tree and the version cannot
           # come from different places. It is the release tag for a `release`
           # event and the dispatched tag for a retry.
           ref: ${{ github.ref }}
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
 
       - name: Android SDK
         run: |
@@ -144,12 +144,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Same guarded ref as the publishing job.
           ref: ${{ github.ref }}
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -182,7 +182,7 @@ jobs:
 
       # A dispatch run has no release to attach to; the files are still kept for
       # a manual check of the artifact.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: a11y-probe
           path: |

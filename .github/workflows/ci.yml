@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - run: bash terminal/test.sh
 
   library:
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
       # The runner image ships the SDK; install the platform and build tools the
       # library compiles against. sdkmanager directly, not a setup action: the
@@ -135,7 +135,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - name: Android SDK
         run: |
           sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"

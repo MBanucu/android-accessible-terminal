@@ -1,6 +1,11 @@
-# AGP 9 needs JDK 17, and the Gradle wrapper is 9.9.2; JitPack's default image is
-# not guaranteed to have a suitable JDK. Gradle supplies the rest through the
-# wrapper, and Android SDK setup is JitPack's Android image.
+# AGP 9 needs JDK 17 or newer, and the Gradle wrapper is 9.9.2; JitPack's
+# default image is not guaranteed to have a suitable JDK. Gradle supplies the
+# rest through the wrapper, and Android SDK setup is JitPack's Android image.
+#
+# This stays on openjdk17 deliberately. JitPack offers openjdk21, but it has not
+# been verified with this build, and this is the fallback for unreleased tags.
+# build.gradle.kts still targets Java 17, so a 17 or 21 build produces the same
+# major version 61 bytecode; GitHub CI is on Temurin 21.
 jdk:
   - openjdk17
 install:

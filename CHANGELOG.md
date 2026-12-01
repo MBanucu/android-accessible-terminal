@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-01
+
 ### Added
 
 - A repeatable feed-to-frame benchmark for `TerminalView`: `PerfActivity` in
@@ -29,6 +31,16 @@ and this project adheres to
   `screenrecord` fallback, and the emulator job records and uploads the same
   directory. Selection gestures go through `ui_sequence` and are recorded in
   `actions.jsonl`.
+
+### Fixed
+
+- The virtual host node of a `TerminalView` now carries the view's resource id
+  when it has one. `findAccessibilityNodeInfosByViewId` and UiAutomator
+  `By.res("pkg:id/output_log")` found nothing before, even though the class and
+  the virtual row children were in the tree; a consumer that named its pane by
+  id had to fall back to the class name. The row and selection children are
+  unchanged, and the id is copied without calling
+  `onInitializeAccessibilityNodeInfo`, which would publish the rows twice.
 
 ## [0.3.0] - 2026-11-30
 
@@ -473,7 +485,8 @@ its own repository. The first standalone version of the library.
 - GPL-3.0-or-later licensing, carried over from the repository it was extracted
   from.
 
-[Unreleased]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.0...HEAD
+[Unreleased]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.1...HEAD
+[0.3.1]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.0...0.3.1
 [0.3.0]: https://github.com/MBanucu/android-accessible-terminal/compare/0.2.0...0.3.0
 [0.2.0]: https://github.com/MBanucu/android-accessible-terminal/compare/0.1.0...0.2.0
 [0.1.0]: https://github.com/MBanucu/android-accessible-terminal/releases/tag/0.1.0

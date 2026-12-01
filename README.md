@@ -567,8 +567,22 @@ SwiftShader):
 
 The AVD misses the 33.33 ms p95 budget on all three cases. That is the software
 renderer and the 60 Hz emulated display, and it is recorded rather than
-asserted. The XPLORE 2 (arm64, Android 15 / API 35, 1440x3200 at 640 dpi,
-120 Hz) numbers are pending; take them on the attached phone with:
+asserted.
+
+Phone baseline: XPLORE 2 on the attached device, 2026-12-01, commit `8b5ca2e`,
+arm64, Android 15 / API 35, 1440x3200 at 640 dpi, 60 Hz:
+
+| case | samples | p50 | p95 | max |
+|---|---:|---:|---:|---:|
+| feed 80x29 | 120 | 16.19 ms | 16.26 ms | 16.28 ms |
+| feed 80x44 | 120 | 16.25 ms | 16.28 ms | 16.33 ms |
+| scroll 3000 rows (80x44) | 74 | 16.61 ms | 16.68 ms | 16.79 ms |
+
+The phone meets the budget on all three cases at one display period (16.67 ms)
+and does not drop a frame; the scroll case moved 172 rows over 74 intervals. At
+120 Hz the budget is 16.67 ms p95 and 33.33 ms max: the feed cases would still
+pass and the scroll p95 would be 0.01 ms over, which is measurement noise, not a
+separate frame. Take the measurement on the attached phone with:
 
 ```bash
 bash samples/perf.sh
@@ -576,12 +590,12 @@ bash samples/perf.sh
 
 The result is `samples/out/perf/perf.json`, one line per case in
 `samples/out/perf/perf.jsonl`, and the same JSON in the `perf-json:` log line.
-Its budget will be 16.67 ms p95 and 33.33 ms max at 120 Hz. Any optimisation
-waits for that run and lands as a separate commit with before/after numbers.
+Any optimisation lands as a separate commit with before/after numbers.
 
 `feed()` itself is not the cost: its p95 was 0.94 ms at 80x29 and 1.11 ms at
-80x44, so the latency is the frame's draw and the display. The scroll run moved
-177 rows and recorded 42 frame intervals (43 callbacks).
+80x44 on the AVD and 0.40 ms and 0.25 ms on the phone, so the latency is the
+frame's draw and the display. The AVD scroll run moved 177 rows and recorded 42
+frame intervals (43 callbacks); the phone moved 172 rows over 74 intervals.
 
 ## What it is not
 

@@ -10,6 +10,15 @@ and this project adheres to
 
 ## [0.3.1] - 2026-12-01
 
+### Added
+
+- A repeatable feed-to-frame benchmark for `TerminalView`: `PerfActivity` in
+  the `native-terminal` sample measures 80x29 and 80x44 feeds and a 3000-row
+  scroll from the UI thread to the first `Choreographer` frame, with a p95/max
+  budget derived from the display's refresh rate. `samples/perf.sh` installs,
+  runs and pulls the JSON, and the emulator job prints it without asserting the
+  timings.
+
 ### Changed
 
 - The exact-device and emulator e2e suites record every run through the

@@ -261,6 +261,13 @@ its program with `python3`), builds `libnative_terminal.so` for `arm64-v8a` and
 and launches the app once the way a suite check does (`pm clear` included) to
 require its `evidence.txt` before the suite starts.
 
+Before the suite, the same job runs `samples/perf.sh` with a 300 s host bound and
+prints the result as one `perf-json:` line; the `out/emulator/` artifact carries
+`perf.json` and `perf.jsonl`. The measurement runs before the accessibility
+probe is enabled, so the probe's tree walks do not add clock time to the frames;
+the suite itself still runs with the probe on. Timing is printed, not asserted:
+a miss is recorded, and `--check` is the explicit opt-in that makes it exit 4.
+
 This job is **API 35 x86_64 compatibility coverage, not a Blackview XPLORE 2**.
 It cannot reproduce the Dimensity 8300, DokeOS 4.2, the MediaTek encoder, the
 camera, Wi-Fi 6E, NFC, IR or 120 Hz, and it does not run on a pull request: the
@@ -526,6 +533,55 @@ Termux `RUN_COMMAND` session; [`a11y-probe/`](a11y-probe) is the
 `AccessibilityService` the suite drives the apps with, and `samples/e2e.sh` lists
 its checks with `--list`, runs one with `--only <name>`, and puts the
 accessibility settings back afterwards.
+
+## Performance
+
+Feed-to-frame is measured from just before `TerminalView.feed(chunk)` on the UI
+thread to the first `Choreographer` frame callback after it. `samples/perf.sh`
+installs the `native-terminal` sample, runs `PerfActivity`, pulls
+`samples/out/perf/perf.json` and prints a table. The two feed cases run 30
+warm-up chunks and 120 measured chunks at 80x29 and 80x44; a chunk is four rows
+of 79 columns with one SGR colour and a newline, so it scrolls the grid. The
+scroll case feeds 3100 lines into a full 3000-row history, then flings once and
+records the frame intervals.
+
+The budget is p95 at most two display periods and max at most four, derived from
+the device's own refresh rate. One period is the floor for new content, two is
+the last delay that still reads as tied to the output, and four is visible as a
+dropped frame. On a 60 Hz display that is 33.33 ms p95 and 66.67 ms max; on the
+120 Hz phone it is 16.67 ms and 33.33 ms. `samples/perf.sh` reports a miss and
+exits 0; `--check` makes a miss exit 4. CI prints the numbers and does not assert
+them.
+
+Baseline: emulator run
+[46538748659](https://github.com/MBanucu/android-accessible-terminal/actions/runs/46538748659),
+commit `e017c50`, on the hosted API 35 `google_apis` x86_64 AVD
+(`sdk_gphone64_x86_64`, Android 15, 1080x2400 at 480 dpi, 360x800 dp, 60 Hz,
+SwiftShader):
+
+| case | samples | p50 | p95 | max |
+|---|---:|---:|---:|---:|
+| feed 80x29 | 120 | 22.70 ms | 37.45 ms | 48.30 ms |
+| feed 80x44 | 120 | 25.31 ms | 40.39 ms | 55.43 ms |
+| scroll 3000 rows (80x44) | 42 | 33.33 ms | 50.00 ms | 50.00 ms |
+
+The AVD misses the 33.33 ms p95 budget on all three cases. That is the software
+renderer and the 60 Hz emulated display, and it is recorded rather than
+asserted. The XPLORE 2 (arm64, Android 15 / API 35, 1440x3200 at 640 dpi,
+120 Hz) numbers are pending; take them on the attached phone with:
+
+```bash
+bash samples/perf.sh
+```
+
+The result is `samples/out/perf/perf.json`, one line per case in
+`samples/out/perf/perf.jsonl`, and the same JSON in the `perf-json:` log line.
+Its budget will be 16.67 ms p95 and 33.33 ms max at 120 Hz. Any optimisation
+waits for that run and lands as a separate commit with before/after numbers.
+
+`feed()` itself is not the cost: its p95 was 0.94 ms at 80x29 and 1.11 ms at
+80x44, so the latency is the frame's draw and the display. The scroll run moved
+177 rows and recorded 42 frame intervals (43 callbacks).
 
 ## What it is not
 

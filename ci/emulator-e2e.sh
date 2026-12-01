@@ -8,7 +8,7 @@
 # emulator:
 #
 #   bash ci/emulator-e2e.sh --preflight   # only the fail-closed device checks
-#   bash ci/emulator-e2e.sh               # full run (installs Termux + both APKs)
+#   bash ci/emulator-e2e.sh               # Termux, both APKs, the measurement, the suite
 #   bash ci/emulator-e2e.sh --no-record   # explicit fast path, no video or UI files
 #
 # This is x86_64 compatibility coverage, not the verified target: the release
@@ -17,10 +17,10 @@
 # a non-x86_64 ABI, the wrong display profile, a missing Termux or exit 77 from
 # samples/e2e.sh fails the run; a skip is never green.
 #
-# Artifacts (logs, the suite's output, logcat, and the run directory with the
-# MP4, UI recording and check-to-frame map) are written under $EMULATOR_OUT
-# (default: out/emulator) and uploaded by the workflow. The AVD itself is
-# disposable, so nothing here repairs the host.
+# Artifacts (logs, the suite's output, logcat, the feed-to-frame JSON, and the
+# run directory with the MP4, UI recording and check-to-frame map) are written
+# under $EMULATOR_OUT (default: out/emulator) and uploaded by the workflow. The
+# AVD itself is disposable, so nothing here repairs the host.
 
 set -Eeuo pipefail
 

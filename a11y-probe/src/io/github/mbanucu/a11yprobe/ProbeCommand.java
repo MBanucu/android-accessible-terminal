@@ -115,7 +115,7 @@ public class ProbeCommand extends BroadcastReceiver {
                     intent.getBooleanExtra("across", false),
                     intent.getLongExtra("waitMs", 15000)));
         } else if (inspect != null) {
-            reply = ProbeService.inspect(inspect);
+            reply = ProbeService.inspect(inspect, intent.getStringExtra("viewId"));
         } else if (focusRow) {
             reply = ProbeReply.ok(ProbeService.focusFirstRow());
         } else if (wait != null) {

@@ -137,6 +137,12 @@ adb shell "content call --uri $CONTROL --method wait \
 # The compact summary inspect already wrote to files/<name>.txt.
 adb shell "content call --uri $CONTROL --method inspect --arg rows"
 
+# The same summary plus the framework's resource-id lookup; the id follows the
+# file name in the positional arg because a colon in an --extra value can be
+# split by `content` on some Android builds.
+adb shell "content call --uri $CONTROL --method inspect \
+    --arg 'rows io.example:id/output_log'"
+
 # Version, service state, target, event and window counts.
 adb shell "content call --uri $CONTROL --method status"
 adb shell "content call --uri $CONTROL --method version"
@@ -156,7 +162,7 @@ adb shell "content call --uri $CONTROL --method version"
 | `expect` | an assertion and a selector (below) | the matched node, or `code=400` with the closest candidates |
 | `wait` | `--arg <needle>`, `--extra timeout:l:<ms>`, optional `--extra event:s:<TYPE>` | `matched seq=N <event>` or `timeout after Nms for '<needle>'` |
 | `wait_idle` | `--extra idleMs:l:<ms>` (default 500), `--extra timeout:l:<ms>` (default 5000) | `idle quiet=... last=...`, or `timeout ... last seq=N ...` |
-| `inspect` | `--arg <name>` (default `inspect`) | the summary (`rows=`, `prompt.actions=`, ...) |
+| `inspect` | `--arg "<name> [<view-id>]"` (default `inspect`) | the summary (`rows=`, `prompt.actions=`, ...); with a view id, also `byId.count`, `byId.class` and `byId.children` from `findAccessibilityNodeInfosByViewId` |
 | `status` | | `authority`, `version`, `service`, `target`, `events`, `windows`, one per line |
 | `version` | | `a11y-probe <version> (<code>)` |
 | `result` | `--extra id:s:<uuid>` | that wait's answer, or `pending id=<uuid>` |

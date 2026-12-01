@@ -606,9 +606,11 @@ watch_said() { printf '%s\n' "$1" | tr '\n' ' ' | sed 's/  */ /g; s/ *$//'; }
 # reads values such as rows= and prompt.actions=. `content call` is synchronous,
 # so the file is complete when the same round trip reads it; the broadcast the
 # probe still accepts is not needed here.
-inspect() {
+inspect() { # name [view-id]
+    local name=$1 viewId=${2:-}
     device shell "content call --uri $PROBE_CONTROL --method inspect \
-        --extra pkg:s:$APP --arg '$1' >/dev/null 2>&1; cat $PROBE_FILES/$1.txt" 2>/dev/null
+        --extra pkg:s:$APP --arg '$name${viewId:+ $viewId}' >/dev/null 2>&1; \
+        cat $PROBE_FILES/$name.txt" 2>/dev/null
 }
 
 # Waits for the probe to see at least `minimum` row nodes. The view publishes its
@@ -2231,6 +2233,19 @@ test_read_only_log() {
     [ "${rows:-0}" -ge 5 ] \
         && ok "log: the read-only tree has $rows row nodes" \
         || bad "log: the read-only tree has only ${rows:-0} row nodes"
+    # The pane's resource id, through the framework's own lookup: a provider node
+    # that leaves the id out is in the tree but cannot be named by By.res().
+    summary=$(inspect e2e-log-id "$APP:id/output_log")
+    by_id=$(printf '%s\n' "$summary" | sed -n 's/^byId\.count=//p')
+    by_id_class=$(printf '%s\n' "$summary" | sed -n 's/^byId\.class=//p')
+    by_id_children=$(printf '%s\n' "$summary" | sed -n 's/^byId\.children=//p')
+    if [ "${by_id:-0}" -ge 1 ] \
+            && [ "$by_id_class" = "io.github.mbanucu.terminal.TerminalView" ] \
+            && [ "${by_id_children:-0}" -ge 5 ]; then
+        ok "log: findAccessibilityNodeInfosByViewId('$APP:id/output_log') finds the host with $by_id_children row children"
+    else
+        bad "log: the pane's resource id did not find the host (count='${by_id:-0}' class='${by_id_class:-}' children='${by_id_children:-0}')"
+    fi
     if printf '%s\n' "$summary" | grep -aq '^prompt\.'; then
         bad "log: the read-only tree still has an editable prompt (actions '$actions')"
     else

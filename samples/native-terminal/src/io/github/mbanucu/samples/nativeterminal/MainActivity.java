@@ -240,6 +240,10 @@ public final class MainActivity extends Activity {
         root.addView(status);
 
         terminal = new TerminalView(this);
+        // The id is what a consumer names the pane by: the host publishes it to
+        // accessibility, so By.res() and findAccessibilityNodeInfosByViewId()
+        // reach the terminal instead of falling back to its class.
+        terminal.setId(R.id.output_log);
         root.addView(terminal, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         // Touch is the one path the accessibility tree cannot describe: a tap

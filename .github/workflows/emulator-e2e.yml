@@ -14,9 +14,11 @@ name: emulator-e2e
 # display profile, a missing Termux or exit 77 from samples/e2e.sh; a skip is
 # never green. Every run logs `wm size`, `wm density` and the grid
 # samples/e2e.sh measured; the grid is recorded, not asserted, because its
-# pre-resize rows depend on whether the IME's layout has arrived yet. It does
-# not run on a pull request, so a PR cannot produce the evidence: the first run
-# on main is that evidence.
+# pre-resize rows depend on whether the IME's layout has arrived yet. The job
+# also runs the feed-to-frame measurement (samples/perf.sh) before the suite and
+# uploads its JSON with the rest of out/emulator/; the timings are printed, not
+# asserted. It does not run on a pull request, so a PR cannot produce the
+# evidence: the first run on main is that evidence.
 #
 # See "Emulator coverage" in README.md and ci/emulator-e2e.sh.
 

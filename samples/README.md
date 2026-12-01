@@ -183,6 +183,49 @@ Each takes an extra on the launch intent:
 | `--ez tuiTyping true` | a curses form that logs each submitted line with its length and counts every key it consumed |
 | `--ez tuiTypingLoad true` | the same form, repainting ten times a second, for typing that overlaps output |
 
+### The feed-to-frame benchmark
+
+`PerfActivity` measures what a burst of output costs the view, and is the
+measurement behind the budget in the [module README](../README.md#performance).
+
+```bash
+bash samples/perf.sh                  # build/install if needed, measure, print the table
+bash samples/perf.sh --apk PATH       # use an APK built elsewhere
+bash samples/perf.sh --serial SERIAL  # choose a device when more than one is attached
+bash samples/perf.sh --check          # exit 4 when a case misses the budget
+```
+
+The script installs `samples/out/native-terminal.apk`, clears the app, starts
+`io.github.mbanucu.samples.nativeterminal/.PerfActivity`, waits for the result,
+pulls `perf.json` and `perf.jsonl` into `samples/out/perf/`, and prints one row
+per case. It is safe to rerun: it reinstalls the APK, deletes the old result and
+force-stops the activity at the end. No device is exit 3; a completed
+measurement is exit 0 even when it misses the budget, and `--check` turns a miss
+into exit 4.
+
+The activity measures from just before `TerminalView.feed(chunk)` on the UI
+thread to the first `Choreographer` frame callback after it. Each feed case runs
+30 warm-up chunks and 120 measured chunks; a chunk is four rows of 79 columns
+with one SGR colour and a newline, so every chunk scrolls the grid. The scroll
+case feeds 3100 lines into the 3000-row history (the oldest 100 rows are
+dropped), waits two frames, then dispatches a synthetic downward drag from 15%
+to 75% of the view height over 80 ms and releases it; it records the frame
+intervals until 90 frames or 8 stable frames after the first 20. The JSON carries
+p50, p95, max and mean for each case, the grid, the sample count and the device's
+refresh rate; `feedMs` separately shows the time spent inside `feed()`.
+
+The budget is p95 at most two display periods and max at most four, computed
+from the measuring device's own refresh rate: one period is the floor for new
+content, two is the last delay that still reads as tied to the output, and four
+is visible as a dropped frame. On a 60 Hz display that is 33.33 ms p95 and
+66.67 ms max; on a 120 Hz phone it is 16.67 ms and 33.33 ms. The script records
+a miss, it does not fail the run; CI prints the same JSON line and never asserts
+the timings.
+
+The committed baseline is the hosted emulator in the main README. The XPLORE 2
+(Android 15 / API 35, 120 Hz) numbers are taken on the phone with
+`bash samples/perf.sh` and are still pending.
+
 ## a11y-probe — the service the suite acts with
 
 The probe lives in [`../a11y-probe`](../a11y-probe) now, as package

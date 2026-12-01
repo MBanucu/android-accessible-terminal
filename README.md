@@ -51,8 +51,8 @@ dependencies {
 How a release is cut — the Central Portal namespace, the signing key and the CI
 secrets — is in [`RELEASING.md`](RELEASING.md).
 
-Requirements: `minSdk 24`, Java 17. The AAR has no dependencies of its own; it
-uses only `android.*`. Every published file is PGP-signed.
+Requirements: `minSdk 24`, Java 17 bytecode. The AAR has no dependencies of its
+own; it uses only `android.*`. Every published file is PGP-signed.
 
 The view loads `terminal-mono.ttf` from the host app's `assets/` when present —
 the DejaVu Sans Mono the samples ship — and falls back to the system monospace
@@ -193,7 +193,8 @@ pinned by `TERMUX_CMD_VERSION`/`TERMUX_RESULT_VERSION` and by
 `gradle/libs.versions.toml`) and cached under `samples/out/m2`, not a directory
 in this repository.
 
-The Gradle build needs JDK 17 or newer and an Android SDK. On Termux, one
+The Gradle build needs JDK 17 or newer and an Android SDK; CI runs it on Temurin
+21, and the published AAR still targets Java 17. On Termux, one
 command resolves `$HOME/android-sdk`, points AGP at Termux's bionic `aapt2` and
 builds the AAR:
 

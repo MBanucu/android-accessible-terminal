@@ -47,7 +47,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       # The Gradle-free sample build is the pinned tool: the checksums are what
       # make "the same tool" true rather than "a tool copied once".

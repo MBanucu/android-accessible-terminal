@@ -93,6 +93,9 @@ pkg install openjdk-21
 java -version      # 17 or newer; 21 is what this project is tested with
 ```
 
+GitHub CI runs the Gradle workflows on Temurin 21. The build still targets Java
+17, so the published AAR is major version 61 regardless of the runner JDK.
+
 The Gradle wrapper downloads Gradle 9.9.2, so a separate `gradle` package is
 optional. If you have one, `gradle --version` must be 9.6 or newer for AGP 9.x.
 

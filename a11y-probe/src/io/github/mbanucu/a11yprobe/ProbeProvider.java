@@ -262,7 +262,19 @@ public class ProbeProvider extends ContentProvider {
 
     private static ProbeReply inspect(ProbeArgs args) {
         String name = args.firstOrArg("name", "inspect");
-        return ProbeService.inspect(name == null ? "inspect" : name);
+        String viewId = args.get("viewId");
+        if (name == null) {
+            name = "inspect";
+        }
+        // `content call` on some builds splits an --extra value at each colon and
+        // a resource id has one, so the id rides in the positional arg after the
+        // file name: `--arg "e2e-log pkg:id/output_log"`.
+        int space = name.indexOf(' ');
+        if (viewId == null && space > 0) {
+            viewId = name.substring(space + 1).trim();
+            name = name.substring(0, space);
+        }
+        return ProbeService.inspect(name, viewId);
     }
 
     /**

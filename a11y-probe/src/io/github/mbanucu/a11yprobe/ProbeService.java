@@ -553,6 +553,16 @@ public class ProbeService extends AccessibilityService {
      * here, so a test asserts on values rather than parsing a tree.
      */
     static ProbeReply inspect(String name) {
+        return inspect(name, null);
+    }
+
+    /**
+     * The inspect summary, plus the framework's own lookup when {@code viewId}
+     * names a resource id: {@link AccessibilityNodeInfo#findAccessibilityNodeInfosByViewId}
+     * is how a consumer addresses a pane, and a provider node that omits the id
+     * is invisible to it even though the node is in the tree.
+     */
+    static ProbeReply inspect(String name, String viewId) {
         ProbeService service = instance;
         if (service == null) {
             return ProbeReply.error(ProbeService.NO_SERVICE);
@@ -564,6 +574,23 @@ public class ProbeService extends AccessibilityService {
         out.append("windows=").append(windows == null ? 0 : windows.size()).append('\n');
         AccessibilityNodeInfo root = rootFor();
         int rows = 0;
+        int byId = -1;
+        String byIdClass = null;
+        int byIdChildren = 0;
+        if (root != null && viewId != null && !viewId.isEmpty()) {
+            List<AccessibilityNodeInfo> found =
+                    root.findAccessibilityNodeInfosByViewId(viewId);
+            byId = found == null ? 0 : found.size();
+            if (found != null) {
+                for (AccessibilityNodeInfo node : found) {
+                    if (byIdClass == null) {
+                        byIdClass = String.valueOf(node.getClassName());
+                        byIdChildren = node.getChildCount();
+                    }
+                    node.recycle();
+                }
+            }
+        }
         if (root == null) {
             out.append("root=none\n");
         } else {
@@ -628,6 +655,11 @@ public class ProbeService extends AccessibilityService {
         out.append("events.CONTENT_CHANGED=").append(contentChanged).append('\n');
         out.append("events.ANNOUNCEMENT=").append(announcements).append('\n');
         out.append("events.A11Y_FOCUSED=").append(a11yFocused).append('\n');
+        if (byId >= 0) {
+            out.append("byId.count=").append(byId).append('\n');
+            out.append("byId.class=").append(byIdClass == null ? "-" : byIdClass).append('\n');
+            out.append("byId.children=").append(byIdChildren).append('\n');
+        }
         writeReplace(name + ".txt", out.toString());
         String body = out.toString();
         String reply = body.length() <= MAX_REPLY_CHARS ? body

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The pane's stable name: a consumer and a test address the terminal by
+         this id, not by the class of a view the app could replace. -->
+    <item name="output_log" type="id" />
+</resources>

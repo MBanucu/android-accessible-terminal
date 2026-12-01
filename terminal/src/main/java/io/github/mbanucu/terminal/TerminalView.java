@@ -108,6 +108,8 @@ public final class TerminalView extends View {
     private boolean blinkOn = true;
     /** True while the blink timer is posted. */
     private boolean blinking;
+    /** True once a fling has moved the viewport and its rows are unpublished. */
+    private boolean flingMoved;
     /** The finger's last row and the pixels not yet worth a whole row. */
     private float touchLastY;
     private float touchRemainder;
@@ -300,7 +302,12 @@ public final class TerminalView extends View {
 
     /** Default true: at the bottom, new output keeps the newest row in view. */
     public void setFollowOutput(boolean followOutput) {
+        int before = viewport.offset();
         log.setFollowOutput(followOutput);
+        if (viewport.offset() != before) {
+            invalidate();
+            accessibility.contentChanged();
+        }
     }
 
     /** True while new output is keeping the bottom in view. */
@@ -1288,6 +1295,7 @@ public final class TerminalView extends View {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 flinger.forceFinished(true);
+                publishFlingRows();
                 removeCallbacks(longPress);
                 longPressPending = false;
                 longPressSelected = false;
@@ -1347,9 +1355,15 @@ public final class TerminalView extends View {
                 }
                 int lines = (int) (touchRemainder / cellHeight);
                 if (lines != 0) {
+                    int before = viewport.offset();
                     log.scrollBy(lines);
                     touchRemainder -= lines * cellHeight;
                     invalidate();
+                    if (viewport.offset() != before) {
+                        // A reader who scrolls gets different rows; a service
+                        // that cached the old ones must be told.
+                        accessibility.contentChanged();
+                    }
                 }
                 return true;
             case MotionEvent.ACTION_UP:
@@ -1455,6 +1469,7 @@ public final class TerminalView extends View {
         float y = event.getY();
         float edge = Math.max(1f, cellHeight);
         int row;
+        int before = viewport.offset();
         if (y < edge && viewport.offset() < viewport.maxOffset()) {
             // Held at the top: pull an older history row in and keep the handle
             // on the edge, so a drag can walk back through the scrollback.
@@ -1465,6 +1480,9 @@ public final class TerminalView extends View {
             row = screen.rows() - 1;
         } else {
             row = rowAt(y);
+        }
+        if (viewport.offset() != before) {
+            accessibility.contentChanged();
         }
         int col = columnAt(x);
         if (handleAnchor) {
@@ -1498,14 +1516,38 @@ public final class TerminalView extends View {
     @Override
     public void computeScroll() {
         if (!flinger.computeScrollOffset()) {
+            publishFlingRows();
             return;
         }
         if (screen.isAlternate()) {
             flinger.forceFinished(true);
+            publishFlingRows();
             return;
         }
+        int before = viewport.offset();
         log.scrollTo(Math.round((float) flinger.getCurrY() / cellHeight));
+        if (viewport.offset() != before) {
+            flingMoved = true;
+        }
+        if (flinger.isFinished()) {
+            publishFlingRows();
+        }
         postInvalidateOnAnimation();
+    }
+
+    /**
+     * Publishes the rows a fling left in view, once.
+     *
+     * <p>A fling is many frames, and an event per frame is a stream of content
+     * changes no service can use. The rows are published when the scroller
+     * settles, or when a new touch stops it early.
+     */
+    private void publishFlingRows() {
+        if (!flingMoved) {
+            return;
+        }
+        flingMoved = false;
+        accessibility.contentChanged();
     }
 
     void submit() {
@@ -1526,9 +1568,13 @@ public final class TerminalView extends View {
             return;
         }
         // Typing is for the live prompt, so it brings a scrolled-back view home.
+        int before = viewport.offset();
         log.scrollToBottom();
         invalidate();
         accessibility.textChanged();
+        if (viewport.offset() != before) {
+            accessibility.contentChanged();
+        }
     }
 
     // --- accessibility ---------------------------------------------------------

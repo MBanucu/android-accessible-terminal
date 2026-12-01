@@ -14,6 +14,16 @@ and this project adheres to
   pinned APK without tripping Play Protect and sends `ui_sequence` as
   `content call --arg`; the recording contract is unchanged.
 
+### Fixed
+
+- A finger scroll, a fling and a selection handled dragged past the edge now
+  publish a `TYPE_WINDOW_CONTENT_CHANGED` event for the rows that moved into
+  view. Typing or `setFollowOutput(true)` that returns a scrolled-back view to
+  the live end publishes one too. A service that cached the old rows kept
+  reading text that was no longer on screen; UiAutomator did not find the row
+  under the reader after a swipe, which is how the missing event surfaced in the
+  freebuff log pane.
+
 ## [0.3.1] - 2026-12-01
 
 ### Added

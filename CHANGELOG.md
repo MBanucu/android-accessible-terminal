@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-01
+
 ### Changed
 
 - The sample and accessibility probe pin screenstream 0.6.1. It installs the

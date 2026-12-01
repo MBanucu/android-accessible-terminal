@@ -7,7 +7,7 @@ the UI recording's index/events/actions, this file's ``run.json`` and a
 in that map is a ``ui_marker`` or a pixel pass, so the device time is the
 control reply's ``device_ns`` rather than a second clock on this side.
 
-    python3 samples/e2e-run.py manifest --dir samples/out/run --version 0.5.1
+    python3 samples/e2e-run.py manifest --dir samples/out/run --version 0.6.1
     python3 samples/e2e-run.py show --dir samples/out/run
     python3 samples/e2e-run.py frame --dir samples/out/run --check tui-blink
 

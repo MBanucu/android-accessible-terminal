@@ -207,8 +207,8 @@ class MultiAbiTests(unittest.TestCase):
             # fetch_aar returns an existing classes.jar without the network, so a
             # download is not what the test depends on.
             jar = (root / "samples" / "out" / "m2" / "io" / "github" /
-                   "mbanucu" / "screenstream" / "0.5.1" /
-                   "screenstream-0.5.1-classes.jar")
+                   "mbanucu" / "screenstream" / "0.6.1" /
+                   "screenstream-0.6.1-classes.jar")
             jar.parent.mkdir(parents=True)
             with zipfile.ZipFile(jar, "w") as archive:
                 archive.writestr("io/github/mbanucu/screenstream/Client.class",
@@ -227,7 +227,7 @@ class MultiAbiTests(unittest.TestCase):
         compile_line = [line for line in calls.splitlines()
                         if line.startswith("tool compile ")][0]
         self.assertIn("--classpath", compile_line)
-        self.assertIn("screenstream-0.5.1-classes.jar", compile_line)
+        self.assertIn("screenstream-0.6.1-classes.jar", compile_line)
 
 
 if __name__ == "__main__":

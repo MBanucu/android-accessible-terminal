@@ -197,7 +197,7 @@ jobs:
         run: |
           set -o pipefail
           bash samples/build.sh native-terminal
-          # The suite needs the probe with the embedded screenstream 0.6.1
+          # The suite needs the probe with the embedded screenstream 0.6.2
           # control surface and UI service, so build it here rather than
           # trusting a previous job's out/ directory.
           ADB_CONNECT=0 bash a11y-probe/build.sh

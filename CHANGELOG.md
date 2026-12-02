@@ -14,6 +14,14 @@ and this project adheres to
   `ACCESS_RESTRICTED_SETTINGS` before enabling the UI service on Android 13+,
   so a fresh sideload records instead of stopping with `ui=off`.
 
+### Fixed
+
+- A drag that starts in a `TerminalView` now keeps a scrolling parent from
+  intercepting it until the gesture ends. Embedded in a `ScrollView`, the parent
+  used to take the drag after touch slop, send `ACTION_CANCEL`, and leave the
+  terminal's scrollback unreachable; the mouse-reporting path had the same
+  problem. The view releases the parent on `ACTION_UP` and `ACTION_CANCEL`.
+
 ## [0.3.2] - 2026-12-01
 
 ### Changed

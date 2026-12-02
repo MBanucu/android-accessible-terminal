@@ -100,7 +100,7 @@ CHECKS_RUN=0
 # test/timings.sh takes this list as the run's order and names the check in
 # progress from it; a name that is out of place makes the estimate claim the run
 # is somewhere it is not.
-CHECKS="cursor cursor-escapes colour tui tui-echo tui-caret tui-blink tui-bg tui-symbols tui-modes pty pty-flags pty-raw tty-tabs tty-scroll tty-edit tty-graphemes selection tty-typing tui-fast-typing tui-fast-typing-load resize rows session session-resize log"
+CHECKS="cursor cursor-escapes colour tui tui-echo tui-caret tui-blink tui-bg tui-symbols tui-modes pty pty-flags pty-raw tty-tabs tty-scroll tty-edit tty-graphemes selection tty-typing tui-fast-typing tui-fast-typing-load resize rows session session-resize log parent-scroll"
 FAIL=0
 FAIL_COUNT=0
 
@@ -2463,6 +2463,101 @@ $((left + (right - left) / 2)) $to_y 120" >/dev/null 2>&1
         || bad "log: clear left offset '${scroll_after:-?}'"
 }
 
+# --- a terminal inside a scrolling parent --------------------------------------
+
+# A host page can put a TerminalView inside a ScrollView. A drag that starts on
+# the terminal belongs to it: the view has to keep the parent from intercepting
+# the gesture, or touch slop hands the drag to the page and the scrollback
+# cannot be reached. The log page supplies history; --ez parentScroll true wraps
+# it in a ScrollView with filler below, so both offsets are observable.
+test_parent_scroll_owns_drag() {
+    launch --ez log true --ez parentScroll true
+    if ! await "log:drawn" 30; then
+        bad "parent-scroll: the log demo never drew"
+        return
+    fi
+    if ! await_dump_rows_at_least e2e-parent-scroll 8 5 'LOG-'; then
+        bad "parent-scroll: no LOG- rows in the accessibility tree"
+        return
+    fi
+
+    local tree line last_line bounds last_bounds left top right bottom
+    local last_left last_top last_right last_bottom row_height mid_x from_y to_y
+    local mark state_line scroll page page_before i rows
+    tree=$ROW_TREE
+    rows=$(app_tree "$tree" | grep -aF 'bounds=' | grep -aF 'LOG-')
+    # The page starts scrolled, so the uppermost rows are above the screen. A
+    # downward swipe from the very top edge is the system's notification shade,
+    # not the app's scroll: take the first and last rows that start below it.
+    line=$(printf '%s\n' "$rows" | awk -F'bounds=' '
+        { split($2, b, ","); if (b[2] >= 120) { print; exit } }')
+    last_line=$(printf '%s\n' "$rows" | awk -F'bounds=' '
+        { split($2, b, ","); if (b[2] >= 120) last = $0 }
+        END { if (last != "") print last }')
+    bounds=$(printf '%s\n' "$line" | sed -n \
+        's/.*bounds=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p')
+    last_bounds=$(printf '%s\n' "$last_line" | sed -n \
+        's/.*bounds=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p')
+    if [ -z "$bounds" ] || [ -z "$last_bounds" ]; then
+        bad "parent-scroll: the demo rows have no bounds"
+        return
+    fi
+    read -r left top right bottom <<< "$bounds"
+    read -r last_left last_top last_right last_bottom <<< "$last_bounds"
+    if [ "$last_top" -le "$top" ]; then
+        bad "parent-scroll: no span of LOG- rows below the system gesture area"
+        return
+    fi
+    row_height=$(( bottom - top ))
+    [ "$row_height" -gt 0 ] || row_height=1
+    mid_x=$((left + (right - left) / 2))
+    from_y=$((top + row_height / 2 + (last_top - top) / 4))
+    to_y=$((top + row_height / 2 + (last_top - top) * 3 / 4))
+
+    # Pause the grower and read the page before the drag: the claim is that the
+    # gesture moves the terminal and leaves the page where it was.
+    mark=$(evidence_bytes)
+    log_action pause
+    if ! await_after "log:paused" "$mark" 6; then
+        bad "parent-scroll: the demo did not pause"
+        return
+    fi
+    mark=$(evidence_bytes)
+    log_action state
+    if ! await_after "log:state" "$mark" 6; then
+        bad "parent-scroll: the page did not report its state"
+        return
+    fi
+    state_line=$(new_evidence "$mark" | grep -a '^### log:state' | tail -1)
+    page=$(printf '%s\n' "$state_line" | sed -n 's/.* parentY=\([0-9]*\).*/\1/p')
+    if [ -z "$page" ] || [ "$page" -le 0 ]; then
+        bad "parent-scroll: the page started at '${page:-unknown}', not scrolled"
+        return
+    fi
+    page_before=$page
+
+    ui_sequence "swipe $mid_x $from_y $mid_x $to_y 120" >/dev/null 2>&1
+    scroll=0
+    page=$page_before
+    for i in 1 2 3 4 5 6 7 8; do
+        mark=$(evidence_bytes)
+        log_action state
+        if await_after "log:state" "$mark" 3; then
+            state_line=$(new_evidence "$mark" | grep -a '^### log:state' | tail -1)
+            scroll=$(printf '%s\n' "$state_line" \
+                | sed -n 's/^### log:state line=[0-9]* scroll=\([0-9]*\).*/\1/p')
+            page=$(printf '%s\n' "$state_line" \
+                | sed -n 's/.* parentY=\([0-9]*\).*/\1/p')
+            [ "${scroll:-0}" -gt 0 ] && break
+        fi
+    done
+    if [ "${scroll:-0}" -gt 0 ] && [ "${page:-?}" = "$page_before" ]; then
+        ok "parent-scroll: a drag scrolled the terminal $scroll rows and left the page at $page_before"
+    else
+        bad "parent-scroll: the drag left terminal scroll='${scroll:-0}' page='${page:-?}' (was '$page_before'); the parent took the gesture"
+    fi
+}
+
 # --- typing under load ---------------------------------------------------------
 
 # One ACTION_SET_TEXT and Enter, with no retry: this check counts what the
@@ -2763,6 +2858,7 @@ check rows test_rows_and_events
 check session test_service_types_into_a_termux_session
 check session-resize test_session_resize_follows_the_view
 check log test_read_only_log
+check parent-scroll test_parent_scroll_owns_drag
 
 # The recording ends with the last check: the gate and the summary are not
 # pictures of the app. This ends the capture too, and pulls the MP4, its sidecar,

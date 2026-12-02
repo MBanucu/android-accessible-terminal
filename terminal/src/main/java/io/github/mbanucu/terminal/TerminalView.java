@@ -18,6 +18,7 @@ import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
 import android.view.inputmethod.BaseInputConnection;
@@ -1053,10 +1054,33 @@ public final class TerminalView extends View {
      */
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        // A gesture that starts here belongs to the terminal, not to a
+        // scrolling ancestor. Without this an embedding ScrollView intercepts
+        // the drag after touch slop, sends ACTION_CANCEL, and the history
+        // cannot be reached; the same is true for a program's mouse drag.
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                disallowParentIntercept(true);
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                disallowParentIntercept(false);
+                break;
+            default:
+                break;
+        }
         if (mouseReporting()) {
             return onMouseTouch(event);
         }
         return onScrollTouch(event);
+    }
+
+    /** Keeps a parent ScrollView from taking a gesture the view owns. */
+    private void disallowParentIntercept(boolean disallow) {
+        ViewParent parent = getParent();
+        if (parent != null) {
+            parent.requestDisallowInterceptTouchEvent(disallow);
+        }
     }
 
     /** True when a program's tracking mode has somewhere to send its reports. */

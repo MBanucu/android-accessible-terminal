@@ -352,7 +352,10 @@ never wrote; the flag follows the row into history and survives a resize.
 Dragging the view scrolls back through the primary screen's history, and a fling
 carries on at finger speed. While scrolled back, output that pushes rows into
 history keeps the row being read in place rather than sliding it away; a view at
-the bottom follows new output, and typing returns it to the bottom.
+the bottom follows new output, and typing returns it to the bottom. A drag that
+starts in the view is the view's even when it is inside a scrolling parent: it
+asks the parent to stop intercepting until the gesture ends, so a `ScrollView`
+cannot take the drag and leave the history unreachable.
 
 A long press selects the word under the finger, or the line when the press lands
 on a blank cell. Two blue handles appear at the ends of the range, distinct from

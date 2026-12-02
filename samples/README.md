@@ -178,7 +178,7 @@ Each takes an extra on the launch intent:
 | `--ez edit true` | `IL`, `DL`, `ICH` and `DCH`, with all four results on screen together |
 | `--ez graphemes true` | `e` + U+0301 and U+1F600 at fixed columns, so each cluster's cell width shows in the row text |
 | `--ez selection true` | forty history rows and two known `COPY-*` lines, for the long-press, handle-drag, copy, fling and resize check; the exported `SELECTION` broadcast reports or copies the selection |
-| `--ez log true` | a read-only pane that keeps appending `LOG-nnnnnn tick status=ok` lines, for the check that it never opens an IME, keeps a scrolled reader in place and copies a line; the exported `LOG` broadcast pauses, appends, clears, returns to the bottom or reports the pane's state |
+| `--ez log true` | a read-only pane that keeps appending `LOG-nnnnnn tick status=ok` lines, for the check that it never opens an IME, keeps a scrolled reader in place and copies a line; the exported `LOG` broadcast pauses, appends, clears, returns to the bottom or reports the pane's state; add `--ez parentScroll true` to put it in a `ScrollView` with filler below, for the parent-drag check |
 | `--ez typing true` | every line it reads, numbered and measured, for the fast-typing check |
 | `--ez tuiTyping true` | a curses form that logs each submitted line with its length and counts every key it consumed |
 | `--ez tuiTypingLoad true` | the same form, repainting ten times a second, for typing that overlaps output |

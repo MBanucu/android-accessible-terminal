@@ -115,6 +115,8 @@ public final class MainActivity extends Activity {
     private int logLine;
     private int logTicks;
     private boolean logPaused;
+    /** The page around the log for the parent-scroll touch check. */
+    private ScrollView parentScrollView;
     /** Whether the session has produced any output yet, which is its prompt. */
     private volatile boolean sawOutput;
     private volatile boolean evidenceLogged;
@@ -173,6 +175,8 @@ public final class MainActivity extends Activity {
         // the demo put them; the input pages default to the IME instead.
         boolean noIme = getIntent() != null
                 && getIntent().getBooleanExtra("noIme", drawsOnce(getIntent()));
+        boolean parentScroll = getIntent() != null
+                && getIntent().getBooleanExtra("parentScroll", false);
         IntentFilter resizes = new IntentFilter(ACTION_RESIZE);
         IntentFilter dumps = new IntentFilter(ACTION_DUMP);
         IntentFilter selections = new IntentFilter(ACTION_SELECTION);
@@ -265,7 +269,31 @@ public final class MainActivity extends Activity {
         buttons.addView(button("dump", v -> writeEvidence("dump cursor=" + terminal.cursor())));
         buttons.addView(button("probe", v -> probeForeignPrograms()));
         root.addView(buttons);
-        setContentView(root);
+        if (parentScroll) {
+            // The regression check for a terminal inside a scrolling host needs
+            // both sides to have somewhere to move: a fixed-height terminal with
+            // history, and a page taller than the window. The log demo scrolls
+            // the page down a little, so an intercepted downward drag has room
+            // to pull it back and the page offset can prove who took the drag.
+            int terminalHeight = Math.round(TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_DIP, 360, getResources().getDisplayMetrics()));
+            terminal.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, terminalHeight));
+            TextView filler = new TextView(this);
+            filler.setText("PARENT-SCROLL-FILLER");
+            int fillerHeight = Math.round(TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_DIP, 1200, getResources().getDisplayMetrics()));
+            root.addView(filler, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, fillerHeight));
+            parentScrollView = new ScrollView(this);
+            parentScrollView.setFillViewport(true);
+            parentScrollView.addView(root, new ScrollView.LayoutParams(
+                    ScrollView.LayoutParams.MATCH_PARENT,
+                    ScrollView.LayoutParams.WRAP_CONTENT));
+            setContentView(parentScrollView);
+        } else {
+            setContentView(root);
+        }
 
         terminal.setListener(line -> {
             writeEvidence("submitted:" + line);
@@ -523,6 +551,15 @@ public final class MainActivity extends Activity {
         terminal.setHistoryLimit(400);
         terminal.clear();
         ui.postDelayed(() -> {
+            if (parentScrollView != null) {
+                // Start the page away from its top so a downward drag has room
+                // to move it; the regression is that the terminal must not let
+                // it. The layout has settled by the time the demo draws.
+                int offset = Math.round(TypedValue.applyDimension(
+                        TypedValue.COMPLEX_UNIT_DIP, 100,
+                        getResources().getDisplayMetrics()));
+                parentScrollView.scrollTo(0, offset);
+            }
             for (int i = 0; i < 120; i++) {
                 appendLogLine();
             }
@@ -562,7 +599,7 @@ public final class MainActivity extends Activity {
         }
     };
 
-    /** The fields a log check reads: scroll, follow, read-only and IME answers. */
+    /** The fields a log check reads: scroll, follow, read-only, IME and page answers. */
     private String logFields() {
         boolean connection = terminal.onCreateInputConnection(
                 new android.view.inputmethod.EditorInfo()) != null;
@@ -571,7 +608,8 @@ public final class MainActivity extends Activity {
                 + " following=" + terminal.isFollowingOutput()
                 + " readOnly=" + terminal.isReadOnly()
                 + " textEditor=" + terminal.onCheckIsTextEditor()
-                + " inputConnection=" + connection;
+                + " inputConnection=" + connection
+                + " parentY=" + (parentScrollView == null ? 0 : parentScrollView.getScrollY());
     }
 
     /** Drives the log page from adb; see {@link #ACTION_LOG}. */

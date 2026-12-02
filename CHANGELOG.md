@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-02
+
 ### Changed
 
 - The sample and accessibility probe pin screenstream 0.6.2. Its client grants
@@ -517,7 +519,9 @@ its own repository. The first standalone version of the library.
 - GPL-3.0-or-later licensing, carried over from the repository it was extracted
   from.
 
-[Unreleased]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.1...HEAD
+[Unreleased]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.3...HEAD
+[0.3.3]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.2...0.3.3
+[0.3.2]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.1...0.3.2
 [0.3.1]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.0...0.3.1
 [0.3.0]: https://github.com/MBanucu/android-accessible-terminal/compare/0.2.0...0.3.0
 [0.2.0]: https://github.com/MBanucu/android-accessible-terminal/compare/0.1.0...0.2.0

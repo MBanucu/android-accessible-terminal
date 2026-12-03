@@ -435,6 +435,13 @@ log.append("12:00:02 ready\n");       // ANSI colour is parsed as feed() parses 
 log.clear();
 ```
 
+A read-only pane has no prompt, so its grid uses the full height instead of
+holding a row back for the line being typed. `fitContentHeight(maxHeightPx)`
+shrinks the pane to the rows its content uses, at least the grid's four, capped
+at the caller's maximum; it returns whether the height changed, and the caller
+should feed its text again after the next layout because a shrink moves the rows
+that no longer fit into history.
+
 New output follows the bottom by default. A touch scroll pauses following so the
 row being read stays put, and `scrollToBottom()` (or `setFollowOutput(true)`)
 returns to the live end and resumes; `isFollowingOutput()` says which it is. The

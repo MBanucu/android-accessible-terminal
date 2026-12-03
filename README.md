@@ -429,6 +429,7 @@ hold several lines:
 ```java
 TerminalView log = new TerminalView(context);
 log.setReadOnly(true);
+log.setTextSizeSp(13f);               // page-sized text; 9sp is the live default
 log.setHistoryLimit(5000);            // rows kept above the grid
 log.appendLine("12:00:01 started");   // bare \n is normalised, not staircased
 log.append("12:00:02 ready\n");       // ANSI colour is parsed as feed() parses it
@@ -441,6 +442,15 @@ shrinks the pane to the rows its content uses, at least the grid's four, capped
 at the caller's maximum; it returns whether the height changed, and the caller
 should feed its text again after the next layout because a shrink moves the rows
 that no longer fit into history.
+
+`setTextSizeSp(float)` changes the type size and lays the grid out again. The
+default is 9sp, which keeps the 80-column minimum that a live terminal's pty
+expects; an explicit size is used as given, so a read-only pane can match the
+12–13sp around it and wrap at the narrower column count. The view re-feeds a
+read-only pane's text at the new width, so a row that used to extend past the
+last column wraps instead of disappearing, and `fitContentHeight` then fits the
+result with the new cell height. Set the size before feeding a log when its SGR
+colours matter: the re-feed carries the text, not per-cell attributes.
 
 New output follows the bottom by default. A touch scroll pauses following so the
 row being read stays put, and `scrollToBottom()` (or `setFollowOutput(true)`)
@@ -519,8 +529,8 @@ same screen's dump, cut to the first five rows and the editable node.
 `bash terminal/test.sh` compiles the grid, its history rows and colour tables,
 and the viewport with `src/test`, then runs them on the JVM. It discovers the
 sources and every `*Test.java` instead of naming them, and needs no device, no
-Gradle, no Android SDK and no test framework — only a `javac`. Twenty suites
-(667 checks) cover cursor addressing, erases, insert/delete, scroll regions,
+Gradle, no Android SDK and no test framework — only a `javac`. Twenty-one suites
+(680 checks) cover cursor addressing, erases, insert/delete, scroll regions,
 scrollback, the read-only log pane's line normalisation and follow state,
 selection and its copy payload, SGR colour and attributes, the caret, wide
 characters, combining marks and emoji cells, key encoding, mouse encoding,

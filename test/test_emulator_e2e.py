@@ -538,8 +538,9 @@ class SampleSourceTests(unittest.TestCase):
         launched = set(re.findall(r"--ez\s+([A-Za-z][A-Za-z0-9]*)",
                                   "\n".join(launch_lines)))
         # These are layout/measurement modifiers, not pages: `parentScroll`
-        # wraps the named page in a ScrollView for the drag-ownership check.
-        launched -= {"sizeProbes", "noIme", "parentScroll"}
+        # wraps the named page in a ScrollView for the drag-ownership check, and
+        # `logWide` adds the long line the text-size check wraps.
+        launched -= {"sizeProbes", "noIme", "parentScroll", "logWide"}
         self.assertLessEqual(launched, self.ONE_SHOT | self.INPUT_PAGES,
                              "unclassified launch: %s"
                              % sorted(launched - self.ONE_SHOT - self.INPUT_PAGES))

@@ -86,11 +86,14 @@ public final class MainActivity extends Activity {
     /**
      * Drives the read-only log page.
      *
-     * <p>{@code --es logAction pause|resume|append|scrollBottom|state|clear}
+     * <p>{@code --es logAction pause|resume|append|scrollBottom|state|clear|textSize|fit}
      * stops the timer, starts it again, appends a batch, returns to the bottom,
-     * writes the scroll/follow state, or clears the pane. The log appends on its
-     * own otherwise, so a check can watch it grow and scroll it under the
-     * reader. Exported for the same diagnostic reason as {@link #ACTION_RESIZE}.
+     * writes the scroll/follow state, clears the pane, applies a text size, or
+     * fits the pane to its content. {@code --ef logTextSp} names the size for
+     * {@code textSize}; {@code --ei logMaxHeight} caps {@code fit}. The log
+     * appends on its own otherwise, so a check can watch it grow and scroll it
+     * under the reader. Exported for the same diagnostic reason as
+     * {@link #ACTION_RESIZE}.
      */
     public static final String ACTION_LOG =
             "io.github.mbanucu.samples.nativeterminal.action.LOG";
@@ -548,6 +551,13 @@ public final class MainActivity extends Activity {
         logMode = true;
         status.setText("read-only log");
         terminal.setReadOnly(true);
+        float textSizeSp = getIntent() == null ? 0f
+                : getIntent().getFloatExtra("logTextSp", 0f);
+        if (textSizeSp > 0f) {
+            // The default stays 9sp for a live terminal; a read-only pane may
+            // ask for the size of the page's other text instead.
+            terminal.setTextSizeSp(textSizeSp);
+        }
         terminal.setHistoryLimit(400);
         terminal.clear();
         ui.postDelayed(() -> {
@@ -562,6 +572,9 @@ public final class MainActivity extends Activity {
             }
             for (int i = 0; i < 120; i++) {
                 appendLogLine();
+            }
+            if (getIntent() != null && getIntent().getBooleanExtra("logWide", false)) {
+                appendLogWideLine();
             }
             writeEvidence("log:drawn lines=" + logLine
                     + " readOnly=" + terminal.isReadOnly());
@@ -581,6 +594,19 @@ public final class MainActivity extends Activity {
         } else {
             terminal.appendLine(line);
         }
+    }
+
+    /**
+     * Appends a line that fits the default 80-column grid but not a readable
+     * 13sp one, so the text-size check can see it wrap at the new width.
+     */
+    private void appendLogWideLine() {
+        StringBuilder line = new StringBuilder("WIDE-");
+        for (int i = 0; i < 66; i++) {
+            line.append('W');
+        }
+        terminal.appendLine(line);
+        writeEvidence("log:wide length=" + line.length());
     }
 
     /** The log's growth timer; a write of its state every fifth line. */
@@ -609,7 +635,31 @@ public final class MainActivity extends Activity {
                 + " readOnly=" + terminal.isReadOnly()
                 + " textEditor=" + terminal.onCheckIsTextEditor()
                 + " inputConnection=" + connection
+                + " grid=" + gridCols + "x" + gridRows
+                + " height=" + terminal.getHeight()
                 + " parentY=" + (parentScrollView == null ? 0 : parentScrollView.getScrollY());
+    }
+
+    /**
+     * Reports a fitted log pane after the parent has applied the new height.
+     *
+     * <p>A layout is a frame away, so the report waits for the view to reach the
+     * height {@link TerminalView#fitContentHeight(int)} asked for and then
+     * re-feeds the rows the shrink dropped, as the API's callers do.
+     */
+    private void finishLogFit(String text, boolean changed, int wanted, int max, int tries) {
+        if (changed && terminal.getHeight() != wanted && tries > 0) {
+            terminal.postDelayed(
+                    () -> finishLogFit(text, true, wanted, max, tries - 1), 50);
+            return;
+        }
+        if (changed) {
+            terminal.clear();
+            if (!text.isEmpty()) {
+                terminal.append(text);
+            }
+        }
+        writeEvidence("log:fit changed=" + changed + " max=" + max + " " + logFields());
     }
 
     /** Drives the log page from adb; see {@link #ACTION_LOG}. */
@@ -642,6 +692,29 @@ public final class MainActivity extends Activity {
                 terminal.clear();
                 logLine = 0;
                 writeEvidence("log:cleared " + logFields());
+            } else if ("textSize".equals(action)) {
+                float sp = intent.getFloatExtra("logTextSp", 13f);
+                terminal.setTextSizeSp(sp);
+                writeEvidence("log:text-size sp=" + sp
+                        + " chars=" + terminal.screenText().length()
+                        + " " + logFields());
+            } else if ("fit".equals(action)) {
+                int max = intent.getIntExtra("logMaxHeight", 0);
+                if (max <= 0) {
+                    max = getResources().getDisplayMetrics().heightPixels;
+                }
+                // A weighted child is measured back to the leftover space, so
+                // a fixed height only takes effect once the weight is gone.
+                LinearLayout.LayoutParams params =
+                        (LinearLayout.LayoutParams) terminal.getLayoutParams();
+                params.weight = 0f;
+                terminal.setLayoutParams(params);
+                // The shrink drops the rows above the new grid into history;
+                // feed them again once the view has its fitted height, as the
+                // API's callers do, so the visible pane still holds the log.
+                String text = terminal.screenText();
+                boolean changed = terminal.fitContentHeight(max);
+                finishLogFit(text, changed, params.height, max, 20);
             } else {
                 writeEvidence("log:state " + logFields());
             }

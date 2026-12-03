@@ -8,6 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `TerminalView.setTextSizeSp(float)` sets a readable text size for a
+  read-only pane. The default stays 9sp, where the type shrinks to keep the
+  80-column pty grid; an explicit size is used as given, the grid and cells are
+  recomputed, a read-only pane's text is re-fed so it wraps at the new width,
+  and `fitContentHeight` uses the taller cell.
+
 ## [0.3.4] - 2026-12-03
 
 ### Added

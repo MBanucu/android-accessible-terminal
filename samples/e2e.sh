@@ -100,7 +100,7 @@ CHECKS_RUN=0
 # test/timings.sh takes this list as the run's order and names the check in
 # progress from it; a name that is out of place makes the estimate claim the run
 # is somewhere it is not.
-CHECKS="cursor cursor-escapes colour tui tui-echo tui-caret tui-blink tui-bg tui-symbols tui-modes pty pty-flags pty-raw tty-tabs tty-scroll tty-edit tty-graphemes selection tty-typing tui-fast-typing tui-fast-typing-load resize rows session session-resize log parent-scroll"
+CHECKS="cursor cursor-escapes colour tui tui-echo tui-caret tui-blink tui-bg tui-symbols tui-modes pty pty-flags pty-raw tty-tabs tty-scroll tty-edit tty-graphemes selection tty-typing tui-fast-typing tui-fast-typing-load resize rows session session-resize log text-size parent-scroll"
 FAIL=0
 FAIL_COUNT=0
 
@@ -2463,6 +2463,159 @@ $((left + (right - left) / 2)) $to_y 120" >/dev/null 2>&1
         || bad "log: clear left offset '${scroll_after:-?}'"
 }
 
+# --- a readable text size for a read-only pane --------------------------------
+
+# The default 9sp fits 80 columns by shrinking the type on a narrow display. A
+# read-only pane that asks for page-sized text must keep the size, rewrap the
+# rows it already has at the smaller column count, and fit its content with the
+# taller cell. The sample's log receiver applies the size and the fit through
+# the public API; --ez logWide true gives it a line that fits 80 cells and not
+# the new grid.
+test_read_only_text_size() {
+    launch --ez log true --ez logWide true
+    if ! await "log:drawn" 30; then
+        bad "text-size: the log demo never drew"
+        return
+    fi
+    local default_grid default_cols default_height line bounds
+    local left top right bottom mark state_line new_grid new_cols new_height
+    local wide_rows wide_len chars fit_line fit_changed fit_height row_height
+    local expected delta
+
+    # Stop the grower so the wide line cannot scroll out while the size change
+    # is measured.
+    mark=$(evidence_bytes)
+    log_action pause
+    if ! await_after "log:paused" "$mark" 6; then
+        bad "text-size: the demo did not pause"
+        return
+    fi
+
+    default_grid=$(last_grid)
+    default_cols=${default_grid%x*}
+    if [ -z "$default_grid" ] || [ "${default_cols:-0}" -lt 80 ]; then
+        bad "text-size: the default grid '${default_grid:-unknown}' is not 80 columns or wider"
+        return
+    fi
+    if ! await_dump_rows_at_least e2e-text-size-before 8 5 'LOG-'; then
+        bad "text-size: no LOG- rows before the size change"
+        return
+    fi
+    line=$(app_tree "$ROW_TREE" | grep -aF 'bounds=' | grep -aF 'LOG-' | head -1)
+    bounds=$(printf '%s\n' "$line" | sed -n \
+        's/.*bounds=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p')
+    read -r left top right bottom <<< "$bounds"
+    default_height=$((bottom - top))
+    [ "$default_height" -gt 0 ] || default_height=1
+    wide_rows=$(dump_app_row_texts "$ROW_TREE" | grep -ac 'W' || true)
+    [ "${wide_rows:-0}" -eq 1 ] \
+        && ok "text-size: the 71-cell line is one row at the default size" \
+        || bad "text-size: the 71-cell line is $wide_rows row(s) at the default size"
+
+    # The public setter, through the sample's receiver: 13sp, the size of the
+    # text around a result pane.
+    mark=$(evidence_bytes)
+    device shell "am broadcast -p $APP -a $APP.action.LOG \
+        --es logAction textSize --ef logTextSp 13" >/dev/null 2>&1
+    if ! await_after "log:text-size " "$mark" 10; then
+        bad "text-size: the view did not report the new size"
+        return
+    fi
+    state_line=$(new_evidence "$mark" | grep -a '^### log:text-size ' | tail -1)
+    chars=$(printf '%s\n' "$state_line" \
+        | sed -n 's/.* chars=\([0-9]*\).*/\1/p')
+    if ! grid_changed "$default_grid" "$mark" 10; then
+        bad "text-size: the grid did not change from $default_grid"
+        return
+    fi
+    new_grid=$(last_grid)
+    new_cols=${new_grid%x*}
+    if [ "${new_cols:-0}" -lt "$default_cols" ] && [ "${new_cols:-0}" -ge 2 ]; then
+        ok "text-size: 13sp wraps the grid from $default_grid to $new_grid"
+    else
+        bad "text-size: 13sp left the grid at '${new_grid:-unknown}'"
+    fi
+    [ "${chars:-0}" -gt 2000 ] \
+        && ok "text-size: the re-feed kept $chars characters on the log" \
+        || bad "text-size: the re-feed left only ${chars:-0} characters"
+
+    if ! await_dump_rows_at_least e2e-text-size-after 8 5 'LOG-'; then
+        bad "text-size: the rows vanished after the size change"
+        return
+    fi
+    line=$(app_tree "$ROW_TREE" | grep -aF 'bounds=' | grep -aF 'LOG-' | head -1)
+    bounds=$(printf '%s\n' "$line" | sed -n \
+        's/.*bounds=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p')
+    read -r left top right bottom <<< "$bounds"
+    new_height=$((bottom - top))
+    if [ "$new_height" -gt "$default_height" ] \
+            && [ $((new_height * 5)) -gt $((default_height * 6)) ]; then
+        ok "text-size: a row grew from ${default_height}px to ${new_height}px"
+    else
+        bad "text-size: a row is ${new_height}px, not taller than ${default_height}px"
+    fi
+    wide_rows=$(dump_app_row_texts "$ROW_TREE" | grep -ac 'W' || true)
+    wide_len=$(dump_app_row_texts "$ROW_TREE" | grep -a 'W' | head -1 \
+        | awk '{ print length($0) }')
+    if [ "${wide_rows:-0}" -ge 2 ] && [ "${wide_len:-0}" -le "$new_cols" ]; then
+        ok "text-size: the wide line wraps into $wide_rows rows of at most $new_cols cells"
+    else
+        bad "text-size: the wide line is ${wide_rows:-0} row(s), first ${wide_len:-0} cells, on a ${new_cols}-cell grid"
+    fi
+
+    # A known short result: four rows are the grid's minimum. The fitted height
+    # has to be four of the new, taller cells, not of the old 9sp ones.
+    mark=$(evidence_bytes)
+    log_action clear
+    if ! await_after "log:cleared" "$mark" 6; then
+        bad "text-size: the demo did not clear"
+        return
+    fi
+    mark=$(evidence_bytes)
+    log_action append 3
+    if ! await_after "log:appended-now" "$mark" 8; then
+        bad "text-size: the demo did not append its short result"
+        return
+    fi
+    if ! await_dump_rows_at_least e2e-text-size-fit 8 3 'LOG-'; then
+        bad "text-size: no LOG- rows for the fit"
+        return
+    fi
+    line=$(app_tree "$ROW_TREE" | grep -aF 'bounds=' | grep -aF 'LOG-' | head -1)
+    bounds=$(printf '%s\n' "$line" | sed -n \
+        's/.*bounds=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p')
+    read -r left top right bottom <<< "$bounds"
+    row_height=$((bottom - top))
+    [ "$row_height" -gt 0 ] || row_height=1
+
+    mark=$(evidence_bytes)
+    device shell "am broadcast -p $APP -a $APP.action.LOG \
+        --es logAction fit --ei logMaxHeight 2000" >/dev/null 2>&1
+    if ! await_after "log:fit " "$mark" 10; then
+        bad "text-size: fitContentHeight did not report back"
+        return
+    fi
+    fit_line=$(new_evidence "$mark" | grep -a '^### log:fit ' | tail -1)
+    fit_changed=$(printf '%s\n' "$fit_line" \
+        | sed -n 's/.*changed=\([^ ]*\).*/\1/p')
+    fit_height=$(printf '%s\n' "$fit_line" \
+        | sed -n 's/.* height=\([0-9]*\).*/\1/p')
+    expected=$((4 * row_height))
+    delta=$(( ${fit_height:-0} - expected ))
+    [ "$delta" -lt 0 ] && delta=$((-delta))
+    if [ "$fit_changed" = true ] && [ "${fit_height:-0}" -gt 0 ] \
+            && [ "$delta" -le 3 ] && [ "${fit_height:-0}" -gt $((4 * default_height)) ]; then
+        ok "text-size: fitContentHeight fit four ${row_height}px rows to ${fit_height}px"
+    else
+        bad "text-size: fit changed='${fit_changed:-?}' height='${fit_height:-?}' for four ${row_height}px rows (expected ${expected}px)"
+    fi
+    if ! await_dump_rows_at_least e2e-text-size-fit-rows 8 3 'LOG-'; then
+        bad "text-size: the fitted pane lost its rows"
+    else
+        ok "text-size: the fitted pane still holds its rows"
+    fi
+}
+
 # --- a terminal inside a scrolling parent --------------------------------------
 
 # A host page can put a TerminalView inside a ScrollView. A drag that starts on
@@ -2858,6 +3011,7 @@ check rows test_rows_and_events
 check session test_service_types_into_a_termux_session
 check session-resize test_session_resize_follows_the_view
 check log test_read_only_log
+check text-size test_read_only_text_size
 check parent-scroll test_parent_scroll_owns_drag
 
 # The recording ends with the last check: the gate and the summary are not

@@ -15,6 +15,7 @@ public final class FitContentTest {
         trailingBlankRowsAreIgnored();
         aBackgroundOnlyRowCounts();
         anAttributeOnlyRowCounts();
+        fittedHeightUsesTheCellHeight();
 
         TestSupport.report("fit-to-content checks");
     }
@@ -62,5 +63,23 @@ public final class FitContentTest {
                 screen.line(1));
         TestSupport.check("an SGR attribute alone makes a row content", "1",
                 String.valueOf(screen.lastContentRow()));
+    }
+
+    /**
+     * A readable text size is a taller cell, and the fit has to use it.
+     *
+     * <p>The default 9sp cell and a 13sp read-only pane have the same four-row
+     * minimum but different pixel heights; a fit that kept the old cell height
+     * would leave blank rows again.
+     */
+    private static void fittedHeightUsesTheCellHeight() {
+        TestSupport.check("four rows at the default cell height", "120",
+                String.valueOf(TerminalLog.fittedHeight(3, 30f, 1000)));
+        TestSupport.check("the same rows at a readable cell height", "180",
+                String.valueOf(TerminalLog.fittedHeight(3, 45f, 1000)));
+        TestSupport.check("the caller's maximum caps the content", "200",
+                String.valueOf(TerminalLog.fittedHeight(10, 45f, 200)));
+        TestSupport.check("a fractional cell height rounds up", "122",
+                String.valueOf(TerminalLog.fittedHeight(4, 30.4f, 1000)));
     }
 }

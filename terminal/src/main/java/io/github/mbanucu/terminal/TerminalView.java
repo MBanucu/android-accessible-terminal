@@ -18,6 +18,7 @@ import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
@@ -274,12 +275,46 @@ public final class TerminalView extends View {
             setFocusableInTouchMode(true);
             startBlinking();
         }
+        // The grid keeps a row back for the prompt only while this is an
+        // editor, so leaving or entering read-only changes how the height
+        // becomes rows.
+        requestLayout();
         invalidate();
         accessibility.contentChanged();
     }
 
     public boolean isReadOnly() {
         return log.isReadOnly();
+    }
+
+    /**
+     * Shrinks a read-only pane to the rows its content uses, capped at
+     * {@code maxHeightPx}.
+     *
+     * <p>Rows after the last one with text, an SGR attribute or a background
+     * are inert, and a log pane sized to a maximum leaves them as blank height
+     * below its output. At least four rows are kept, the grid's minimum.
+     *
+     * <p>A shrink moves the rows that no longer fit into history, so the
+     * caller must feed its text again after the next layout: only then is the
+     * grid settled, and re-feeding is what puts the whole log back on the
+     * smaller grid. Returns whether the height changed; false when the pane is
+     * not read-only, the cell height is not known yet, or the height is
+     * already right.
+     */
+    public boolean fitContentHeight(int maxHeightPx) {
+        if (!log.isReadOnly() || cellHeight <= 0) {
+            return false;
+        }
+        int rows = Math.max(4, screen.lastContentRow() + 1);
+        int desired = Math.min(maxHeightPx, (int) Math.ceil(rows * cellHeight));
+        ViewGroup.LayoutParams params = getLayoutParams();
+        if (params == null || params.height == desired) {
+            return false;
+        }
+        params.height = desired;
+        setLayoutParams(params);
+        return true;
     }
 
     /**
@@ -570,7 +605,11 @@ public final class TerminalView extends View {
         // One row is kept back for the line being typed: the grid used to fill the
         // view exactly, so that line was drawn below the last visible row and a
         // reader saw only its cursor - a green block in the bottom-left corner.
-        int rows = Math.max(4, (int) (height / cellHeight) - 1);
+        // A read-only pane has no prompt and never draws that row, so it gets the
+        // whole height; fitContentHeight() then trims the unused rows below its
+        // content.
+        int rows = Math.max(4, (int) (height / cellHeight)
+                - (log.isReadOnly() ? 0 : 1));
         if (cols != screen.cols() || rows != screen.rows()) {
             // A shrink appends the primary screen's old top rows to history.
             // At the bottom the view follows the new bottom; scrolled back, the

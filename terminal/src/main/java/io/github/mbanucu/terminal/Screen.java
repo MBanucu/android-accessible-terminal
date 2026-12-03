@@ -299,6 +299,29 @@ final class Screen implements EscapeParser.Handler {
         return text.toString();
     }
 
+    /**
+     * The last row of the grid that holds content, or {@code -1} when it has none.
+     *
+     * <p>Text counts, and so does a row of spaces a TUI painted with a
+     * background or drew with an SGR attribute: {@link #line(int)} trims those
+     * spaces, so the cell arrays decide. Trailing rows without content are
+     * inert, and a log pane sized to the grid leaves them as blank height below
+     * the last line.
+     */
+    int lastContentRow() {
+        for (int row = rows - 1; row >= 0; row--) {
+            if (!line(row).isEmpty()) {
+                return row;
+            }
+            for (int col = 0; col < cols; col++) {
+                if (attributes[row][col] != 0 || backgrounds[row][col] != 0) {
+                    return row;
+                }
+            }
+        }
+        return -1;
+    }
+
     /** One cell's text: a base code point and its marks, or the continuation sentinel. */
     String cell(int row, int col) {
         if (row < 0 || row >= rows || col < 0 || col >= cols) {

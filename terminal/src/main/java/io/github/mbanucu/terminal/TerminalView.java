@@ -75,6 +75,8 @@ public final class TerminalView extends View {
      * right; the picture did not.
      */
     private static final int MIN_COLUMNS = 80;
+    /** The size a live terminal uses, so its grid keeps matching the pty. */
+    private static final float DEFAULT_TEXT_SIZE_SP = 9f;
     /** What uncoloured text is drawn in. */
     private static final int TEXT_COLOR = 0xFFDCDCDC;
     /** The page's own colour, behind every cell. */
@@ -101,6 +103,12 @@ public final class TerminalView extends View {
     private Typeface italicTypeface;
     private float cellHeight = 1;
     private float cellWidth = 1;
+    /** The requested text size; the 9sp default until a caller sets one. */
+    private float textSizeSp = DEFAULT_TEXT_SIZE_SP;
+    /** True once a caller chose a size, which opts out of the width's font shrink. */
+    private boolean textSizeSet;
+    /** Read-only text held for the first layout after a size set; null when none. */
+    private String reflowOnLayout;
     private Listener listener;
     private RawInput rawInput;
     private SizeListener sizeListener;
@@ -199,7 +207,7 @@ public final class TerminalView extends View {
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         typeface = loadTypeface();
         paint.setTypeface(typeface);
-        paint.setTextSize(getResources().getDisplayMetrics().scaledDensity * 9f);
+        paint.setTextSize(getResources().getDisplayMetrics().scaledDensity * textSizeSp);
         cellWidth = Math.max(1f, paint.measureText("M"));
         paint.setColor(TEXT_COLOR);
         setBackgroundColor(WINDOW_BACKGROUND);
@@ -243,6 +251,64 @@ public final class TerminalView extends View {
         accessibility.setAnnounceOutput(announceOutput);
     }
 
+    /**
+     * Sets the terminal text size in sp and lays the grid out for it.
+     *
+     * <p>The default is 9sp, and at that default a narrow view shrinks the type
+     * so the program still gets {@link #MIN_COLUMNS} columns. A size set through
+     * this method is used as given: a read-only pane can ask for the 12-13sp of
+     * the text around it and wrap at the resulting, smaller grid, while a live
+     * terminal should keep the default that matches its pty.
+     *
+     * <p>The cell width and height, the columns and the rows are recomputed at
+     * once. A live terminal is told the new grid through its {@link SizeListener}
+     * and redraws. A read-only pane re-feeds its text, so rows that were one line
+     * wrap at the new width instead of losing the cells past the last column.
+     *
+     * @param textSizeSp a positive, finite size in sp
+     * @throws IllegalArgumentException when {@code textSizeSp} is not positive
+     *         or not finite
+     */
+    public void setTextSizeSp(float textSizeSp) {
+        if (!(textSizeSp > 0f) || Float.isInfinite(textSizeSp)) {
+            throw new IllegalArgumentException(
+                    "text size must be a positive number of sp: " + textSizeSp);
+        }
+        if (textSizeSet && this.textSizeSp == textSizeSp) {
+            return;
+        }
+        this.textSizeSp = textSizeSp;
+        textSizeSet = true;
+        String content = log.isReadOnly() && !screen.isAlternate()
+                ? screen.textWithHistory() : null;
+        if (getWidth() <= 0 || getHeight() <= 0) {
+            // The first layout applies the size through onSizeChanged(), which
+            // re-feeds this text once there is a width to wrap it at.
+            reflowOnLayout = content;
+            requestLayout();
+            return;
+        }
+        layOutGrid(getWidth(), getHeight());
+        reflow(content);
+        invalidate();
+    }
+
+    /**
+     * Re-feeds captured read-only text after a resize cut it at the new width.
+     *
+     * <p>A live terminal's program redraws after a resize, so this is only for
+     * a read-only pane: the caller's log is the only copy of its text.
+     */
+    private void reflow(String content) {
+        if (content == null) {
+            return;
+        }
+        clear();
+        if (!content.isEmpty()) {
+            append(content);
+        }
+    }
+
     // --- read-only log pane ----------------------------------------------------
 
     /**
@@ -256,6 +322,7 @@ public final class TerminalView extends View {
         if (log.isReadOnly() == readOnly) {
             return;
         }
+        reflowOnLayout = null;
         log.setReadOnly(readOnly);
         if (readOnly) {
             input.clear();
@@ -307,7 +374,7 @@ public final class TerminalView extends View {
             return false;
         }
         int rows = Math.max(4, screen.lastContentRow() + 1);
-        int desired = Math.min(maxHeightPx, (int) Math.ceil(rows * cellHeight));
+        int desired = TerminalLog.fittedHeight(rows, cellHeight, maxHeightPx);
         ViewGroup.LayoutParams params = getLayoutParams();
         if (params == null || params.height == desired) {
             return false;
@@ -360,6 +427,7 @@ public final class TerminalView extends View {
 
     /** Drops the grid, the history and the typed line. */
     public void clear() {
+        reflowOnLayout = null;
         log.clear();
         input.clear();
         selection.clear();
@@ -383,6 +451,9 @@ public final class TerminalView extends View {
         if (chunk == null || chunk.isEmpty()) {
             return;
         }
+        // A later feed is the truth: a size set before layout must not restore
+        // the text this feed replaced.
+        reflowOnLayout = null;
         boolean wasAlternate = screen.isAlternate();
         log.feed(chunk);
         if (screen.isAlternate() != wasAlternate) {
@@ -570,18 +641,36 @@ public final class TerminalView extends View {
     @Override
     protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
-        // Fit MIN_COLUMNS across the view, shrinking the type rather than the
-        // grid: a program's layout assumes its columns, and a reader wants the
-        // rows it drew, not the ones that happen to be legible.
+        layOutGrid(width, height);
+        if (reflowOnLayout != null) {
+            String content = reflowOnLayout;
+            reflowOnLayout = null;
+            reflow(content);
+        }
+        invalidate();
+    }
+
+    /**
+     * Fits the paint, the cells and the grid to the view at {@link #textSizeSp}.
+     *
+     * <p>Until a caller sets a size, the type shrinks to fit
+     * {@link #MIN_COLUMNS} columns on a narrow view. An explicit size is kept
+     * as given, so a read-only pane wraps at the narrower grid instead of
+     * becoming small again.
+     */
+    private void layOutGrid(int width, int height) {
+        // Fit MIN_COLUMNS across the view by default, shrinking the type rather
+        // than the grid: a program's layout assumes its columns, and a reader
+        // wants the rows it drew, not the ones that happen to be legible.
         paint.setTypeface(typeface);
-        float base = getResources().getDisplayMetrics().scaledDensity * 9f;
+        float base = getResources().getDisplayMetrics().scaledDensity * textSizeSp;
         // Fit MIN_COLUMNS using this face's own advance, not a nominal 0.6 em:
         // DejaVu Sans Mono is 0.602 em wide, and the old constant would let an
         // 80th column hang past the view.
         paint.setTextSize(base);
         float cellAtBase = Math.max(1f, paint.measureText("M"));
         int cols;
-        if (width < MIN_COLUMNS * cellAtBase) {
+        if (!textSizeSet && width < MIN_COLUMNS * cellAtBase) {
             // The base size does not fit the floor: give the program exactly
             // MIN_COLUMNS cells and let each one have its share of the width.
             // Re-measuring the shrunken glyph and flooring width / advance gave
@@ -599,7 +688,10 @@ public final class TerminalView extends View {
             cols = MIN_COLUMNS;
         } else {
             cellWidth = Math.max(1f, cellAtBase);
-            cols = Math.max(MIN_COLUMNS, (int) (width / cellWidth));
+            // An explicit size is the caller's choice, so it gets the columns
+            // that fit instead of being shrunk back to the default floor.
+            int minimum = textSizeSet ? 2 : MIN_COLUMNS;
+            cols = Math.max(minimum, (int) (width / cellWidth));
         }
         cellHeight = Math.max(1f, paint.getFontSpacing());
         // One row is kept back for the line being typed: the grid used to fill the
@@ -623,7 +715,6 @@ public final class TerminalView extends View {
             }
             accessibility.contentChanged();
         }
-        invalidate();
     }
 
     @Override

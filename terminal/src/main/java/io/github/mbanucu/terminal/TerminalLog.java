@@ -166,6 +166,19 @@ final class TerminalLog {
         followOutput = true;
     }
 
+    /**
+     * The pixel height a pane with {@code contentRows} rows asks for.
+     *
+     * <p>{@link TerminalView#fitContentHeight(int)} passes the view's current
+     * cell height, so a pane that set a readable text size gets the height of
+     * its taller rows rather than the default 9sp ones. At least four rows are
+     * kept, and the caller's maximum wins over the content.
+     */
+    static int fittedHeight(int contentRows, float cellHeight, int maxHeightPx) {
+        int rows = Math.max(4, contentRows);
+        return Math.min(maxHeightPx, (int) Math.ceil(rows * cellHeight));
+    }
+
     void setHistoryLimit(int lines) {
         screen.setHistoryLimit(lines);
         viewport.clamp();

@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-03
+
 ### Added
 
 - `TerminalView.setTextSizeSp(float)` sets a readable text size for a
@@ -542,7 +544,8 @@ its own repository. The first standalone version of the library.
 - GPL-3.0-or-later licensing, carried over from the repository it was extracted
   from.
 
-[Unreleased]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.4...HEAD
+[Unreleased]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.5...HEAD
+[0.3.5]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.4...0.3.5
 [0.3.4]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.3...0.3.4
 [0.3.3]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.2...0.3.3
 [0.3.2]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.1...0.3.2

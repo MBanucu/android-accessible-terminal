@@ -8,6 +8,21 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-03
+
+### Added
+
+- `TerminalView.fitContentHeight(int)` shrinks a read-only pane to the rows its
+  content uses, capped at the caller's maximum. It keeps at least four rows and
+  returns whether the height changed; the caller feeds its text again after the
+  next layout because a shrink moves the dropped rows into history.
+
+### Fixed
+
+- A read-only `TerminalView` no longer reserves a row for a prompt it cannot
+  draw, so its grid fills the view. Together with the new fit API this removes
+  the blank rows below a short result.
+
 ## [0.3.3] - 2026-12-02
 
 ### Changed
@@ -519,7 +534,8 @@ its own repository. The first standalone version of the library.
 - GPL-3.0-or-later licensing, carried over from the repository it was extracted
   from.
 
-[Unreleased]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.3...HEAD
+[Unreleased]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.4...HEAD
+[0.3.4]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.3...0.3.4
 [0.3.3]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.2...0.3.3
 [0.3.2]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.1...0.3.2
 [0.3.1]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.0...0.3.1

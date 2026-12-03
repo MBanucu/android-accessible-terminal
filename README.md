@@ -529,8 +529,8 @@ same screen's dump, cut to the first five rows and the editable node.
 `bash terminal/test.sh` compiles the grid, its history rows and colour tables,
 and the viewport with `src/test`, then runs them on the JVM. It discovers the
 sources and every `*Test.java` instead of naming them, and needs no device, no
-Gradle, no Android SDK and no test framework — only a `javac`. Twenty suites
-(671 checks) cover cursor addressing, erases, insert/delete, scroll regions,
+Gradle, no Android SDK and no test framework — only a `javac`. Twenty-one suites
+(680 checks) cover cursor addressing, erases, insert/delete, scroll regions,
 scrollback, the read-only log pane's line normalisation and follow state,
 selection and its copy payload, SGR colour and attributes, the caret, wide
 characters, combining marks and emoji cells, key encoding, mouse encoding,

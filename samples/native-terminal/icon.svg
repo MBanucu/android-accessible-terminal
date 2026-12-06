@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Source for the sample's launcher icon; the adaptive vector and the legacy
+     PNGs are rendered from this file. 512x512, content inside the 66dp safe
+     zone once scaled for an adaptive icon. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1c2633"/>
+      <stop offset="1" stop-color="#0a0e13"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+
+  <!-- Terminal window -->
+  <rect x="106" y="118" width="300" height="276" rx="32" fill="#161d24"/>
+  <path d="M106 150 a32 32 0 0 1 32 -32 h236 a32 32 0 0 1 32 32 v24 h-300 z"
+        fill="#1e2933"/>
+
+  <!-- Window controls -->
+  <circle cx="140" cy="146" r="8" fill="#e06c75"/>
+  <circle cx="168" cy="146" r="8" fill="#e5c07b"/>
+  <circle cx="196" cy="146" r="8" fill="#98c379"/>
+
+  <!-- Prompt and cursor -->
+  <path d="M160 236 L202 276 L160 316" fill="none" stroke="#98c379"
+        stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="226" y="296" width="94" height="24" rx="6" fill="#98c379"/>
+  <rect x="160" y="348" width="168" height="12" rx="6" fill="#44505f"/>
+</svg>

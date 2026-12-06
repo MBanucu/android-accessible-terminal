@@ -17,6 +17,7 @@ public final class ScrollTest {
         shrinkWithHistoryLimit();
         shrinkAtBottomAndScrolledBack();
         growAfterShrink();
+        growKeepsTheTopRow();
         alternateShrink();
 
         TestSupport.report("scroll checks");
@@ -171,24 +172,41 @@ public final class ScrollTest {
                 String.valueOf(screen.historyRows()));
         check("the oldest history row is still first", "OLDEST", screen.historyLine(0));
         check("the next one is still there", "SECOND", screen.historyLine(1));
-        check("the new rows open above the kept ones", "", screen.line(0));
-        check("and the second new row too", "", screen.line(1));
-        check("the kept row follows them", "THIRD", screen.line(2));
-        check("the bottom row is still the newest", "NEWEST", screen.line(4));
-        check("and the cursor stayed with it", "4,6", cursor(screen));
+        check("the kept row stays on the first row", "THIRD", screen.line(0));
+        check("the content does not walk down the screen", "NEWEST", screen.line(2));
+        check("the new rows open below the kept ones", "", screen.line(3));
+        check("and the last new row too", "", screen.line(4));
+        check("and the cursor stayed with it", "2,6", cursor(screen));
         check("the kept rows were not duplicated into history", "2",
                 String.valueOf(screen.historyRows()));
 
-        // A second shrink must move the two blank rows above the content into
-        // history, not the content a second time.
+        // A second shrink cuts the two blank rows at the bottom, not the content.
         screen.resize(20, 3);
         check("a later shrink keeps the newest rows", "NEWEST", screen.line(2));
         check("the content is still in the grid", "THIRD", screen.line(0));
-        check("history now has the two new blank rows", "4",
+        check("history does not grow with blank rows", "2",
                 String.valueOf(screen.historyRows()));
         check("without repeating the old rows", "OLDEST", screen.historyLine(0));
         check("or the kept ones", "SECOND", screen.historyLine(1));
-        check("the blank row that fell off is last", "", screen.historyLine(3));
+    }
+
+    private static void growKeepsTheTopRow() {
+        Screen screen = new Screen(20, 5);
+        screen.feed("~ $");
+
+        // The keyboard opens: the grid shrinks while the cursor is on the first
+        // row, so the rows above the cursor stay put and the bottom is cut.
+        screen.resize(20, 2);
+        check("a shrink leaves the top row where it is", "~ $", screen.line(0));
+        check("and moves nothing into history", "0",
+                String.valueOf(screen.historyRows()));
+
+        // The keyboard closes: the grid grows again.
+        screen.resize(20, 5);
+        check("growing leaves the prompt on the first row", "~ $", screen.line(0));
+        check("the cursor stays with it", "0,3", cursor(screen));
+        check("and the new rows are blank", "", screen.line(1));
+        check("down to the last one", "", screen.line(4));
     }
 
     private static void alternateShrink() {

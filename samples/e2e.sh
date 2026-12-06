@@ -1035,7 +1035,7 @@ trap 'exit 129' HUP
 # --- the app-owned pty --------------------------------------------------------
 
 test_pty_is_a_terminal() {
-    launch
+    launch --ez shell true
     if await "pty:master-fd:" 10; then
         ok "pty: the app owns the master descriptor"
     else
@@ -1470,7 +1470,7 @@ test_tui_background_box() {
 
 # The same escapes as a program writes them: pty, reader, grid, row nodes.
 test_cursor_escapes_from_a_program() {
-    launch --ez sizeProbes false
+    launch --ez shell true --ez sizeProbes false
     if ! await_line "$PTY_STDOUT_ANSWER" 15; then
         bad "cursor: no shell to print the escapes"
         return
@@ -1500,7 +1500,7 @@ test_grid_resize_reaches_the_pty() {
     # The size question is the service's own: a timed probe can run out while a
     # window is being resized, and then this check waits for an answer that is
     # never asked for.
-    launch --ez sizeProbes false
+    launch --ez shell true --ez sizeProbes false
     if ! type_in_app "echo size-now=\$(stty size)" "size-now="; then
         bad "resize: the shell never answered stty size"
         return
@@ -1574,7 +1574,7 @@ test_rows_and_events() {
     # keeps the bottom rows and moves the demo's top rows into history, where
     # they are no longer row nodes. The shell is an input page, so the launch
     # default keeps the IME; this check asks for the fixed grid it measures.
-    launch --ez noIme true
+    launch --ez shell true --ez noIme true
     # The old poll gave the view a second to draw; the wait for launch evidence
     # does not, so the rows this check reads are waited for explicitly.
     await_rows 5 10

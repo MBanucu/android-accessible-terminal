@@ -57,8 +57,8 @@ its own pty with `ioctl(TIOCSWINSZ)`, and a `View` with an
 line, plus an editable prompt node) and accepts `ACTION_SET_TEXT` as well as IME
 text and raw key events.
 
-On launch it asks the shell what it is connected to, then resizes the pty from
-Java two seconds later. `files/evidence.txt` in the app's external directory
+With `--ez shell true` it asks the shell what it is connected to, then resizes
+the pty from Java two seconds later. (A plain launch is a Termux session, below.) `files/evidence.txt` in the app's external directory
 holds the transcript:
 
 ```
@@ -76,10 +76,8 @@ size-after=12 40
 `resize:result:0` is the `ioctl` returning success; `SIGWINCH-arrived` and
 `size-after=12 40` are the kernel telling the foreground program.
 
-Buttons: `80x24`, `40x12`, `tty` (prints `tty; stty size`), `dump`, and `probe`.
-
-`probe` records whether this app can run programs it does not own — the question
-behind "start Termux's shell in my own pty":
+`probe` (recorded on every launch) asks whether this app can run programs it
+does not own — the question behind "start Termux's shell in my own pty":
 
 ```
 exec:/data/data/com.termux/files/usr/bin/bash access=ENOENT(2) stat=ENOENT(2) exec=ENOENT(2)
@@ -92,17 +90,30 @@ resolve; and a binary copied into this app's own `files/` cannot be executed on 
 target SDK of 29 or later, which is why Termux still ships with 28. An app-owned
 pty can run system binaries, not Termux.
 
-### Termux mode: a real session, drawn by the same view
+### The main screen: a real Termux session, drawn by the same view
 
 The app cannot start Termux's shell, so it asks Termux for a session and hands it
-a loopback socket for stdin and stdout:
+a loopback socket for stdin and stdout. A plain launch opens one: the screen is
+an interactive `bash` in Termux, with no demo output typed into it. Below the
+terminal is a two-row grid of the keys a phone keyboard lacks — Esc, Tab,
+arrows, Home/End, PgUp/PgDn, Ctrl, Alt, paste, copy and the keyboard toggle —
+each column aligned between the rows. Typing is forwarded to the shell as it
+arrives, so the shell's own echo at its cursor is what you see; there is no
+separate prompt row and no status header above the grid. Ctrl and Alt arm for the
+next key whether it comes from the strip or from the keyboard, so Ctrl then `c`
+sends the interrupt a normal terminal does.
 
 ```bash
 adb shell pm grant io.github.mbanucu.samples.nativeterminal \
     com.termux.permission.RUN_COMMAND      # after install or pm clear: clearing revokes it
-adb shell am start -n io.github.mbanucu.samples.nativeterminal/.MainActivity \
-    --ez termux true
+adb shell am start -n io.github.mbanucu.samples.nativeterminal/.MainActivity
 ```
+
+`--ez termux true` runs the scripted session check instead: it types `tty` and
+`stty size`, prints `TERMUX-SESSION-OK` and `TICK-1..3`, and takes snapshots.
+`--ez shell true` keeps the app-owned `/system/bin/sh` pty the pty and resize
+checks measure. Without Termux, or without the `RUN_COMMAND` grant, the default
+page falls back to that pty so the app still starts.
 
 The intent is built through the published
 [`termux-run-command`](https://github.com/MBanucu/termux-adb-bridge) library

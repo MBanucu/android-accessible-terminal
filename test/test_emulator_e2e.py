@@ -500,7 +500,7 @@ class SampleSourceTests(unittest.TestCase):
     # its check types one byte and asserts it arrived; `ptyFlags` and the tty
     # demos only read their rows, so they are one-shot.
     INPUT_PAGES = {
-        "termux", "opencode", "tui", "echo", "ptyRaw", "typing",
+        "shell", "termux", "opencode", "tui", "echo", "ptyRaw", "typing",
         "tuiTyping", "tuiTypingLoad", "width", "widthForeground",
         "symbolsForeground", "opencodeForeground",
     }
@@ -529,7 +529,7 @@ class SampleSourceTests(unittest.TestCase):
         suite = (ROOT / "samples" / "e2e.sh").read_text(encoding="utf-8")
         explicit = [line.strip() for line in suite.splitlines()
                     if "--ez noIme" in line]
-        self.assertEqual(["launch --ez noIme true"], explicit)
+        self.assertEqual(["launch --ez shell true --ez noIme true"], explicit)
         # Every page the suite launches has been classified. A new demo cannot
         # slip in on the IME side without this failing until it is put in one
         # of the two sets above.

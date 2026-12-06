@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-06
+
 ### Added
 
 - Clipboard images can be pasted. `pasteFromClipboard()` now saves an image
@@ -20,6 +22,12 @@ and this project adheres to
   unchanged. The native-terminal sample installs a store that publishes the
   image to `Download/native-terminal/` and its paste key now goes through the
   view, so a Termux session can open it.
+
+### Changed
+
+- The native-terminal sample's paste key reads the clipboard through
+  `TerminalView.pasteFromClipboard()` instead of typing the text itself, so
+  bracketed-paste mode applies and an image becomes a path.
 
 ## [0.3.6] - 2026-12-06
 
@@ -38,9 +46,6 @@ and this project adheres to
 
 ### Changed
 
-- The native-terminal sample's paste key reads the clipboard through
-  `TerminalView.pasteFromClipboard()` instead of typing the text itself, so
-  bracketed-paste mode applies and an image becomes a path.
 - The native-terminal sample drops the local prompt row, the status header, the
   page padding and the `tty`/`dump`/`probe` buttons from the interactive page.
   The app-owned pty stays reachable with `--ez shell true` for the checks that
@@ -582,7 +587,8 @@ its own repository. The first standalone version of the library.
 - GPL-3.0-or-later licensing, carried over from the repository it was extracted
   from.
 
-[Unreleased]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.6...HEAD
+[Unreleased]: https://github.com/MBanucu/android-accessible-terminal/compare/0.4.0...HEAD
+[0.4.0]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.6...0.4.0
 [0.3.6]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.5...0.3.6
 [0.3.5]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.4...0.3.5
 [0.3.4]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.3...0.3.4

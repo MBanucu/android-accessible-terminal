@@ -24,7 +24,7 @@ java = "17"
 
 # The AAR version. Releases override it with -PVERSION_NAME=<tag>; Central
 # refuses to replace a version, so the tag is the source of truth there.
-projectVersion = "0.3.6"
+projectVersion = "0.4.0"
 
 # The published Termux RUN_COMMAND contract consumed by the sample app. The
 # Gradle-free samples/build.sh cannot read this file, so it repeats these

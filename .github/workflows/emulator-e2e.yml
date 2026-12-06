@@ -17,14 +17,24 @@ name: emulator-e2e
 # pre-resize rows depend on whether the IME's layout has arrived yet. The job
 # also runs the feed-to-frame measurement (samples/perf.sh) before the suite and
 # uploads its JSON with the rest of out/emulator/; the timings are printed, not
-# asserted. It does not run on a pull request, so a PR cannot produce the
-# evidence: the first run on main is that evidence.
+# asserted. A pull request runs it when it touches a path that can change
+# device behavior, so a broken touch or pty path is caught before the merge;
+# the job is not a required check, so a flaky run cannot block one. Every push
+# to main still runs the full post-merge proof.
 #
 # See "Emulator coverage" in README.md and ci/emulator-e2e.sh.
 
 on:
   push:
     branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/emulator-e2e.yml
+      - ci/emulator-e2e.sh
+      - samples/**
+      - terminal/src/main/java/**
+      - test/harness.sh
+      - test/test_emulator_e2e.py
   workflow_dispatch:
 
 permissions:

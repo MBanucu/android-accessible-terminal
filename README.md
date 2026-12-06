@@ -274,8 +274,10 @@ a miss is recorded, and `--check` is the explicit opt-in that makes it exit 4.
 
 This job is **API 35 x86_64 compatibility coverage, not a Blackview XPLORE 2**.
 It cannot reproduce the Dimensity 8300, DokeOS 4.2, the MediaTek encoder, the
-camera, Wi-Fi 6E, NFC, IR or 120 Hz, and it does not run on a pull request: the
-first evidence is the run on `main` after the merge. The release gate remains the
+camera, Wi-Fi 6E, NFC, IR or 120 Hz. A pull request that touches the terminal,
+the samples, the harness or the workflow runs it before the merge; the job is not
+a required check, so its flakiness cannot block a merge, and every push to `main`
+still runs it as the post-merge proof. The release gate remains the
 self-hosted `android-device` job on the exact phone (arm64, real Termux), where
 arm64 and the device suite stay verified. The x86_64 library uses the same
 `forkpty` path, not a stub, so a green run is about the same code.

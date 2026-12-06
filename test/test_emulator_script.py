@@ -214,16 +214,24 @@ class WorkflowScriptTests(unittest.TestCase):
         self.assertNotIn("wm size", scripts)
         self.assertNotIn("wm density", scripts)
 
-    def test_the_workflow_is_post_merge_and_x86_64(self):
+    def test_the_workflow_is_x86_64(self):
         self.assertIn("push:", self.text)
         self.assertIn("branches: [main]", self.text)
         self.assertIn("workflow_dispatch:", self.text)
-        self.assertNotIn("pull_request", self.text)
         self.assertIn("runs-on: ubuntu-24.04", self.text)
         self.assertIn("arch: x86_64", self.text)
         self.assertIn("api-level: 35", self.text)
         self.assertIn("target: google_apis", self.text)
         self.assertIn("99-kvm4all.rules", self.text)
+
+    def test_a_device_pull_request_runs_the_workflow(self):
+        # The suite is the only proof a touch or pty change still works, so a
+        # pull request that can change device behavior runs it before the merge.
+        self.assertIn("pull_request:", self.text)
+        for path in (".github/workflows/emulator-e2e.yml", "ci/emulator-e2e.sh",
+                     "samples/**", "terminal/src/main/java/**",
+                     "test/harness.sh", "test/test_emulator_e2e.py"):
+            self.assertIn(path, self.text)
 
     def test_the_evidence_is_uploaded(self):
         self.assertIn("actions/upload-artifact", self.text)

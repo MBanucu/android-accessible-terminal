@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The adaptive icon's foreground, scaled from the 512-unit icon.svg. The
+     window sits inside the 66dp safe zone so no launcher mask cuts it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- icon.svg's 512-unit coordinates, centred in the 108-unit viewport:
+         256 * 0.205 = 52.48, and 54 - 52.48 = 1.52. -->
+    <group
+        android:scaleX="0.205"
+        android:scaleY="0.205"
+        android:translateX="1.52"
+        android:translateY="1.52">
+        <path
+            android:pathData="M138,118 h236 a32,32 0 0 1 32,32 v212 a32,32 0 0 1 -32,32 h-236 a32,32 0 0 1 -32,-32 v-212 a32,32 0 0 1 32,-32 z"
+            android:fillColor="#FF161D24" />
+        <path
+            android:pathData="M106,150 a32,32 0 0 1 32,-32 h236 a32,32 0 0 1 32,32 v24 h-300 z"
+            android:fillColor="#FF1E2933" />
+        <path
+            android:pathData="M140,146 m-8,0 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0"
+            android:fillColor="#FFE06C75" />
+        <path
+            android:pathData="M168,146 m-8,0 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0"
+            android:fillColor="#FFE5C07B" />
+        <path
+            android:pathData="M196,146 m-8,0 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0"
+            android:fillColor="#FF98C379" />
+        <path
+            android:pathData="M160,236 L202,276 L160,316"
+            android:strokeColor="#FF98C379"
+            android:strokeWidth="24"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M232,296 h82 a6,6 0 0 1 6,6 v12 a6,6 0 0 1 -6,6 h-82 a6,6 0 0 1 -6,-6 v-12 a6,6 0 0 1 6,-6 z"
+            android:fillColor="#FF98C379" />
+        <path
+            android:pathData="M166,348 h156 a6,6 0 0 1 0,12 h-156 a6,6 0 0 1 0,-12 z"
+            android:fillColor="#FF44505F" />
+    </group>
+</vector>

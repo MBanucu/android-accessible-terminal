@@ -17,6 +17,7 @@
     <!-- No action bar: the platform's ActionBarOverlayLayout crashes on layout
          in this window, and a terminal wants the height anyway. -->
     <application
+        android:icon="@mipmap/ic_launcher"
         android:label="Native terminal"
         android:allowBackup="false"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar"

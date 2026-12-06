@@ -8,6 +8,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- The native-terminal sample has a launcher icon: a dark terminal window with a
+green prompt, an adaptive icon on Android 8.0+ and legacy PNGs for older
+versions.
+
 ## [0.4.0] - 2026-12-06
 
 ### Added

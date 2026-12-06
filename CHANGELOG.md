@@ -8,6 +8,19 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- Clipboard images can be pasted. `pasteFromClipboard()` now saves an image
+  clip as a file and pastes that file's path, which is how Freebuff, opencode and
+  most CLI tools attach a screenshot copied on the phone; `setImageStore(...)`
+  lets a host choose a directory the program can read, while the default writes
+  to the app's cache. An image tapped in the keyboard's clipboard panel is
+  accepted through `InputConnection.commitContent` and follows the same path;
+  the editor advertises the image MIME types it saves. `copySelection()` is
+  unchanged. The native-terminal sample installs a store that publishes the
+  image to `Download/native-terminal/` and its paste key now goes through the
+  view, so a Termux session can open it.
+
 ## [0.3.6] - 2026-12-06
 
 ### Added
@@ -25,6 +38,9 @@ and this project adheres to
 
 ### Changed
 
+- The native-terminal sample's paste key reads the clipboard through
+  `TerminalView.pasteFromClipboard()` instead of typing the text itself, so
+  bracketed-paste mode applies and an image becomes a path.
 - The native-terminal sample drops the local prompt row, the status header, the
   page padding and the `tty`/`dump`/`probe` buttons from the interactive page.
   The app-owned pty stays reachable with `--ez shell true` for the checks that

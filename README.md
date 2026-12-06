@@ -337,6 +337,7 @@ terminal.setSizeListener((cols, rows) -> resizeThePty(cols, rows));
 terminal.feed(chunkFromThePty);        // often; a partial escape is buffered
 terminal.setRawInput(text -> writeToTheProgram(text));  // keys, mouse, paste
 terminal.paste(textFromTheClipboard);  // wrapped when the program asks for it
+terminal.pasteFromClipboard();         // text, or an image's file path
 terminal.copySelection();              // exactly the selected cells
 ```
 
@@ -417,6 +418,20 @@ cannot close its own bracket. On the primary screen the text joins the prompt
 line, because the view owns that line and submits it later. The prompt node's
 `ACTION_PASTE` and the IME's paste action read the clipboard through the same
 method.
+
+`pasteFromClipboard()` handles images too. A terminal program cannot read
+Android's clipboard, so an image clip is saved as a file and its absolute path is
+pasted; Freebuff, opencode and most CLI tools attach an image when a single-line
+path to an existing image file arrives. The default store writes under the app's
+cache, which is enough when the program shares the app's files; a host whose
+program runs in another app sets an `ImageStore` that returns a path that
+process can open. The native-terminal sample publishes the image to
+`Download/native-terminal/` through MediaStore, so its Termux session can read
+it without a storage permission. An image tapped in the keyboard's own clipboard
+panel arrives through `InputConnection.commitContent` and takes the same path;
+the editor advertises the image types it accepts so the keyboard offers it. PNG,
+JPEG, GIF, WebP, BMP, HEIC and HEIF are recognised; an unsupported type is pasted
+as text rather than saved under a misleading extension.
 
 `setDirectInput(true)` turns the local prompt line off for an interactive shell.
 Typed text, IME composing-text deltas, backspace, Enter and paste go to the

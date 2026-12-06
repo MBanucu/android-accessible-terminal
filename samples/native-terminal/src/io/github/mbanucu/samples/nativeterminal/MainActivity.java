@@ -254,6 +254,10 @@ public final class MainActivity extends Activity {
         // accessibility, so By.res() and findAccessibilityNodeInfosByViewId()
         // reach the terminal instead of falling back to its class.
         terminal.setId(R.id.output_log);
+        // A clipboard image becomes a file in shared storage and its path is
+        // pasted, because the program runs in Termux and cannot read this
+        // app's cache.
+        terminal.setImageStore(new PastedImages(this));
         root.addView(terminal, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         // Touch is the one path the accessibility tree cannot describe: a tap
@@ -687,18 +691,18 @@ public final class MainActivity extends Activity {
                 terminal.screenText()));
     }
 
-    /** Pastes the clipboard, with newlines as the carriage returns a pty expects. */
+    /**
+     * Pastes the clipboard through the view.
+     *
+     * <p>An image is saved to shared storage and its path is pasted, which is
+     * how Freebuff and opencode attach a screenshot copied on the phone. Text
+     * goes through {@link TerminalView#paste(String)}, so a program that asked
+     * for bracketed paste receives one block instead of keystrokes.
+     */
     private void pasteClipboard() {
-        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
-        if (clip == null || clip.getItemCount() == 0) {
-            return;
+        if (terminal != null) {
+            terminal.pasteFromClipboard();
         }
-        CharSequence text = clip.getItemAt(0).coerceToText(this);
-        if (text == null || text.length() == 0) {
-            return;
-        }
-        typeRaw(text.toString().replace("\r\n", "\n").replace('\n', '\r'));
     }
 
     /** Shows or hides the keyboard, which covers rows a full-screen program draws on. */

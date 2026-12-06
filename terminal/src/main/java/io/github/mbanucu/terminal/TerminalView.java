@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
@@ -25,8 +26,13 @@ import android.view.accessibility.AccessibilityNodeProvider;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputContentInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Scroller;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 
 /**
  * A terminal drawn by this app, with the shape a screen reader needs.
@@ -63,6 +69,28 @@ public final class TerminalView extends View {
     /** The grid the view can show now, so the program can be told to redraw into it. */
     public interface SizeListener {
         void onGridSize(int cols, int rows);
+    }
+
+    /**
+     * Where a clipboard image is written before its path is pasted.
+     *
+     * <p>A terminal program cannot read Android's clipboard, so an image is
+     * saved as a file and the file's path is pasted; Freebuff, opencode and
+     * most other CLI tools attach an image when a path to it arrives. The
+     * default store writes into the app's cache, which is enough for a pty the
+     * app owns. A host whose program runs in another app - a Termux session,
+     * say - must save somewhere that process can read, and returns the path it
+     * will paste.
+     */
+    public interface ImageStore {
+        /**
+         * Saves one clipboard item and returns the absolute path to paste.
+         *
+         * @param item the clipboard item whose URI names the image
+         * @param mimeType its MIME type, for example {@code image/png}
+         * @return the path a program can open, or null to leave the paste alone
+         */
+        String store(ClipData.Item item, String mimeType) throws IOException;
     }
 
     /**
@@ -120,6 +148,8 @@ public final class TerminalView extends View {
     private Listener listener;
     private RawInput rawInput;
     private SizeListener sizeListener;
+    /** Saves clipboard images; null writes them into the app's cache. */
+    private ImageStore imageStore;
     /** A caret blinks about twice a second, as terminals have always done. */
     private static final long BLINK_MS = 530;
     /** The caret's on/off phase while the program asked for a blinking one. */
@@ -248,6 +278,17 @@ public final class TerminalView extends View {
 
     public void setSizeListener(SizeListener listener) {
         this.sizeListener = listener;
+    }
+
+    /**
+     * Sets where clipboard images are saved before their path is pasted.
+     *
+     * <p>The host returns the path, so it owns the choice of directory: the app
+     * cache works when the program shares the app's files, while a Termux
+     * session needs shared storage. Passing null restores the cache.
+     */
+    public void setImageStore(ImageStore store) {
+        imageStore = store;
     }
 
     /** Where answers to a program's device queries go: the pty, usually. */
@@ -499,8 +540,16 @@ public final class TerminalView extends View {
         inputChanged();
     }
 
-    /** Reads the clipboard and pastes it; true when there was text to paste. */
-    boolean pasteFromClipboard() {
+    /**
+     * Reads the clipboard and pastes it; true when there was something to paste.
+     *
+     * <p>An image is saved as a file and its path is pasted, which is how a CLI
+     * program that attaches images by path - Freebuff and opencode both do -
+     * receives a screenshot copied on the phone. Anything else is pasted as
+     * text, as before. The image wins over text in the same clip: a copied
+     * screenshot can carry a label as well, and the picture is what was meant.
+     */
+    public boolean pasteFromClipboard() {
         if (!log.acceptsInput()) {
             return false;
         }
@@ -512,12 +561,60 @@ public final class TerminalView extends View {
         if (clip == null || clip.getItemCount() == 0) {
             return false;
         }
+        for (int i = 0; i < clip.getItemCount(); i++) {
+            ClipData.Item item = clip.getItemAt(i);
+            String mimeType = imageMimeType(clip, item, i);
+            if (ClipboardImage.extension(mimeType) == null) {
+                continue;
+            }
+            String path = storeImage(item, mimeType);
+            if (path != null) {
+                paste(path);
+                return true;
+            }
+        }
         CharSequence text = clip.getItemAt(0).coerceToText(getContext());
         if (text == null || text.length() == 0) {
             return false;
         }
         paste(text.toString());
         return true;
+    }
+
+    /** The item's image MIME type, from the clip or from its content URI. */
+    private String imageMimeType(ClipData clip, ClipData.Item item, int index) {
+        String mimeType = clip.getDescription().getMimeType(index);
+        if (ClipboardImage.extension(mimeType) != null || item.getUri() == null) {
+            return mimeType;
+        }
+        try {
+            return getContext().getContentResolver().getType(item.getUri());
+        } catch (RuntimeException unavailable) {
+            return mimeType;
+        }
+    }
+
+    /** Writes one image item and returns the path to paste, or null if it failed. */
+    private String storeImage(ClipData.Item item, String mimeType) {
+        try {
+            if (imageStore != null) {
+                return imageStore.store(item, mimeType);
+            }
+            Uri uri = item.getUri();
+            if (uri == null) {
+                return null;
+            }
+            File directory = new File(getContext().getCacheDir(), "pasted-images");
+            try (InputStream in = getContext().getContentResolver().openInputStream(uri)) {
+                if (in == null) {
+                    return null;
+                }
+                return ClipboardImage.save(in, directory, mimeType,
+                        System.currentTimeMillis()).getAbsolutePath();
+            }
+        } catch (IOException | RuntimeException failed) {
+            return null;
+        }
     }
 
     /** The grid's cursor as {@code row,col}: what the sample logs, and what a test can assert. */
@@ -992,6 +1089,9 @@ public final class TerminalView extends View {
         out.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         out.imeOptions = EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_FULLSCREEN;
+        // An IME's own clipboard panel delivers an image through commitContent,
+        // and only offers it when the editor says which types it accepts.
+        out.contentMimeTypes = ClipboardImage.mimeTypes();
         out.initialSelStart = input.length();
         out.initialSelEnd = input.length();
         return new BaseInputConnection(this, false) {
@@ -1120,6 +1220,58 @@ public final class TerminalView extends View {
                 }
                 submit();
                 return true;
+            }
+
+            /**
+             * An image pasted from the keyboard's clipboard panel.
+             *
+             * <p>Gboard's clipboard holds images as content URIs and hands them
+             * over here, not through the system clipboard this app can read.
+             * The image is saved like one from an ACTION_PASTE and its path is
+             * pasted, so the same program-side handling applies.
+             */
+            @Override
+            public boolean commitContent(InputContentInfo info, int flags, Bundle opts) {
+                if (!log.acceptsInput() || info == null) {
+                    return false;
+                }
+                Uri uri = info.getContentUri();
+                String mimeType = info.getDescription().getMimeType(0);
+                if (ClipboardImage.extension(mimeType) == null && uri != null) {
+                    try {
+                        mimeType = getContext().getContentResolver().getType(uri);
+                    } catch (RuntimeException unavailable) {
+                        return false;
+                    }
+                }
+                if (uri == null || ClipboardImage.extension(mimeType) == null) {
+                    return false;
+                }
+                boolean granted = (flags
+                        & InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0;
+                if (granted) {
+                    try {
+                        info.requestPermission();
+                    } catch (Exception denied) {
+                        return false;
+                    }
+                }
+                try {
+                    String path = storeImage(new ClipData.Item(uri), mimeType);
+                    if (path == null) {
+                        return false;
+                    }
+                    paste(path);
+                    return true;
+                } finally {
+                    if (granted) {
+                        try {
+                            info.releasePermission();
+                        } catch (Exception alreadyGone) {
+                            // Nothing was borrowed that needs returning.
+                        }
+                    }
+                }
             }
         };
     }

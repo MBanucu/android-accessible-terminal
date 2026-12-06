@@ -67,15 +67,6 @@ final class Screen implements EscapeParser.Handler {
     private int savedCol;
     private int scrollTop;
     private int scrollBottom;
-    /**
-     * Whether a row shrink has put the grid's bottom at the bottom of the view.
-     *
-     * <p>Once that has happened, growing adds rows at the top so the rows the
-     * shell left at the bottom stay there. Before the first shrink there is no
-     * such anchor, and growth keeps the old top-down layout the tests and a
-     * fresh screen expect.
-     */
-    private boolean bottomAnchored;
     /** Rows scrolled off the top of the primary screen, oldest first. */
     private final Scrollback scrollback;
 
@@ -118,17 +109,19 @@ final class Screen implements EscapeParser.Handler {
      * whole window, but not for a shell: it only writes new output and cannot
      * redraw the history above it.
      *
-     * <p>Rows are therefore anchored to the bottom. A shrink keeps the bottom
-     * {@code newRows} rows and appends the primary buffer's top rows to
-     * {@link #scrollback} in order, so nothing that was visible disappears from
-     * both the grid and the history. The alternate buffer has no history, so its
-     * top rows are dropped; a full-screen program redraws them. The cursor and
-     * the saved cursor move with the rows they were on.
+     * <p>Rows are anchored to the cursor. A shrink only moves the rows above it
+     * into {@link #scrollback} when the cursor would otherwise fall outside the
+     * new grid; the rest of the shrink is taken off the bottom. A shell whose
+     * prompt is on the first row therefore keeps it there, and a full screen
+     * whose cursor is on the last row still loses its top rows to history in
+     * order, so nothing that was visible disappears from both the grid and the
+     * history. The alternate buffer has no history, so its top rows are dropped;
+     * a full-screen program redraws them. The cursor and the saved cursor move
+     * with the rows they were on.
      *
-     * <p>Growing after a shrink adds the new rows at the top, which keeps the
-     * bottom - the shell's prompt - where it was and means a later shrink does
-     * not push the same rows into history twice. Before the first shrink, growth
-     * keeps the existing top-down layout.
+     * <p>Growing adds the new rows at the bottom and leaves the existing ones
+     * where they are, so closing the keyboard does not walk the content down the
+     * screen.
      *
      * @return how many primary rows moved into history
      */
@@ -137,22 +130,15 @@ final class Screen implements EscapeParser.Handler {
             return 0;
         }
         int dropped = Math.max(0, rows - newRows);
-        int added = Math.max(0, newRows - rows);
-        int shift;
-        if (dropped > 0) {
-            // Copy the rows before scrollback.resize trims them to the new
-            // width, so a narrow shrink cuts them exactly as it did before.
-            for (int row = 0; row < dropped; row++) {
-                scrollback.add(new HistoryRow(main[row].clone(), mainFg[row].clone(),
-                        mainBg[row].clone(), mainAttr[row].clone(), mainWrapped[row]));
-            }
-            bottomAnchored = true;
-            shift = -dropped;
-        } else if (added > 0 && bottomAnchored) {
-            shift = added;
-        } else {
-            shift = 0;
+        int moved = dropped == 0 ? 0
+                : Math.min(dropped, Math.max(0, cursorRow - (newRows - 1)));
+        // Copy the rows before scrollback.resize trims them to the new width, so
+        // a narrow shrink cuts them exactly as it did before.
+        for (int row = 0; row < moved; row++) {
+            scrollback.add(new HistoryRow(main[row].clone(), mainFg[row].clone(),
+                    mainBg[row].clone(), mainAttr[row].clone(), mainWrapped[row]));
         }
+        int shift = -moved;
         scrollback.resize(newCols);
         main = copy(main, cols, rows, newCols, newRows, shift);
         alt = copy(alt, cols, rows, newCols, newRows, shift);
@@ -177,7 +163,7 @@ final class Screen implements EscapeParser.Handler {
         cursorCol = Math.min(cursorCol, cols - 1);
         savedRow = Math.max(0, Math.min(rows - 1, savedRow + shift));
         wrapPending = false;
-        return dropped;
+        return moved;
     }
 
     /**
@@ -210,7 +196,6 @@ final class Screen implements EscapeParser.Handler {
         lastCell = Cell.BLANK;
         scrollTop = 0;
         scrollBottom = rows - 1;
-        bottomAnchored = false;
         sgr.reset();
     }
 

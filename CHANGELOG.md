@@ -8,6 +8,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-06
+
+### Fixed
+
+- `Screen.resize` keeps the rows above the cursor where they are when the grid
+  grows. A shrink now only moves rows into history while the cursor would
+  otherwise fall outside the new grid, and takes the rest off the bottom, so
+  closing the keyboard no longer walks the content down to the middle of the
+  screen.
+
 ## [0.6.1] - 2026-12-06
 
 ### Fixed

@@ -17,8 +17,10 @@ services) without a reason.
 
 ## Device work
 
-Run `phone-prepare --json --stay-on` before touching a phone and stop on a
-non-zero exit code; do not hand-drive the keyguard. The PIN is in
+Run `phone-unlock` before touching a phone and stop on a non-zero exit code;
+do not hand-drive the keyguard. Source the `phone-tools` profile first
+(`~/.config/phone-tools/env`); `phone-unlock` exits non-zero if the phone
+stays locked. The PIN is in
 `$PHONE_SECRETS` — a readable copy is linked at
 `~/.config/phone-tools/phone-socks-secrets` — and never goes on a command line,
 in a log, or in an issue. Two adb transports to the same phone are normal; use

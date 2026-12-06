@@ -169,6 +169,9 @@ android {
     sourceSets["main"].apply {
         manifest.srcFile("terminal/AndroidManifest.xml")
         java.srcDirs("terminal/src/main/java")
+        // The font ships in the AAR, so a Gradle consumer gets the same
+        // terminal-mono.ttf in its own assets without copying the file.
+        assets.srcDirs("terminal/src/main/assets")
     }
 
     compileOptions {

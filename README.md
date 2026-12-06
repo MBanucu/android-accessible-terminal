@@ -372,6 +372,12 @@ extra.setPasteAction(null, terminal::pasteFromClipboard);
 extra.setCopyAction(null, () -> copyText(terminal.screenText()));
 extra.setKeyboardAction(null, this::toggleKeyboard);
 terminal.setRawInput(text -> writeToTheProgram(extra.applyModifiers(text)));
+
+// Or the two as one view, the page both sample apps show.
+TerminalWithExtraKeys pane = new TerminalWithExtraKeys(context);
+TerminalView terminal = pane.getTerminal();
+pane.getKeys().setListener(bytes -> writeToTheProgram(bytes));
+addView(pane, weightedMatchParent);
 ```
 
 `TerminalKeyStrip` is a `HorizontalScrollView`, so a narrow phone shows the
@@ -386,6 +392,14 @@ colour while armed and apply to exactly the next key, whether it comes from the
 grid or the keyboard, which is why typed input goes through `applyModifiers`.
 Paste, copy and the keyboard toggle are host actions; a key left without an
 action does nothing.
+
+`TerminalWithExtraKeys` is the terminal and that grid as one view, which is how
+the sample and Freebuff show them: the grid attached to the bottom, both edge to
+edge, and the grid's panel colour behind the terminal's last strip. Use it
+instead of stacking the two views yourself; `getTerminal()` and `getKeys()`
+return the parts for the host's hooks, and a page that does not want the grid
+hides it. Window insets stay the host's: the view does not decide whether the
+keyboard may shrink the terminal.
 
 `feed` takes whole chunks and does not care where they split: an escape sequence
 cut in half is held until it is complete. `screenText()` returns the primary
@@ -541,6 +555,7 @@ than applied. Read-only log panes first ship in **0.3.0**.
 | `TerminalView` | the view: grid, rendering, `AccessibilityNodeProvider`, `InputConnection`, announcements |
 | `TerminalKeyStrip` | the extra-keys strip: layout, key shape and click wiring for the keys a phone keyboard lacks |
 | `TerminalExtraKeys` | the default two-row key grid: the standard key set, Ctrl/Alt arming and host hooks for paste, copy and the keyboard |
+| `TerminalWithExtraKeys` | the terminal and its grid as one page view: the arrangement, the panel colour behind the terminal's last strip, and access to both parts |
 | `Screen` | the grid: the ECMA-48 subset a TUI uses — alternate screen, cursor addressing, erases, insert/delete, scroll regions, SGR colour and attributes. Package-private; not part of the API |
 | `HistoryRow` | one row of primary-screen scrollback, with the colours and SGR attributes of its cells. Package-private |
 | `AnsiPalette` | the 16-colour palette, the 256-colour cube and bold brightening. Package-private |
@@ -608,9 +623,9 @@ selection and its copy payload, SGR colour and attributes, the caret, wide
 characters, combining marks and emoji cells, key encoding, mouse encoding,
 paste wrapping, input modes and query replies.
 
-`TerminalView`, `TerminalAccessibility`, `TerminalKeyStrip` and
-`TerminalExtraKeys` import `android.*` and need `android.jar`; the views are
-covered on a device by the sample suite.
+`TerminalView`, `TerminalAccessibility`, `TerminalKeyStrip`,
+`TerminalExtraKeys` and `TerminalWithExtraKeys` import `android.*` and need
+`android.jar`; the views are covered on a device by the sample suite.
 
 The demo app under `samples/` and the probe module are built without Gradle:
 

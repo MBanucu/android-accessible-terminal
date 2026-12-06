@@ -94,6 +94,14 @@ public final class TerminalView extends View {
     private final TerminalLog log = new TerminalLog(screen, viewport);
     private final Selection selection = new Selection(screen, viewport);
     private final SpannableStringBuilder input = new SpannableStringBuilder();
+    /**
+     * Sends typing straight to the program on the primary screen too.
+     *
+     * <p>Off, the view owns a prompt line on the reserved bottom row and submits
+     * it on Enter. On, the program's own echo is the prompt: characters are
+     * handed over as they are typed and the reserved row is not kept back.
+     */
+    private boolean directInput;
     private final TerminalAccessibility accessibility =
             new TerminalAccessibility(this, screen, viewport, input);
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -638,6 +646,32 @@ public final class TerminalView extends View {
      * other half is the caller's - `ioctl(TIOCSWINSZ)` for a pty this app owns,
      * `stty` for the one Termux owns.
      */
+    /**
+     * Turns the local prompt row off: typing goes to the program as it arrives.
+     *
+     * <p>This is what a terminal normally does. The program echoes the
+     * characters at its own cursor, so there is no second prompt row and no
+     * line held back until Enter. The accessibility prompt node stays; its
+     * {@code ACTION_SET_TEXT} sends the line and its newline through the same
+     * raw-input path.
+     */
+    public void setDirectInput(boolean direct) {
+        if (directInput == direct) {
+            return;
+        }
+        directInput = direct;
+        input.clear();
+        if (getWidth() > 0 && getHeight() > 0) {
+            layOutGrid(getWidth(), getHeight());
+        }
+        invalidate();
+        accessibility.contentChanged();
+    }
+
+    public boolean isDirectInput() {
+        return directInput;
+    }
+
     @Override
     protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
@@ -699,9 +733,10 @@ public final class TerminalView extends View {
         // reader saw only its cursor - a green block in the bottom-left corner.
         // A read-only pane has no prompt and never draws that row, so it gets the
         // whole height; fitContentHeight() then trims the unused rows below its
-        // content.
+        // content. Direct input likewise lets the program echo on the grid, so
+        // there is no line to keep back.
         int rows = Math.max(4, (int) (height / cellHeight)
-                - (log.isReadOnly() ? 0 : 1));
+                - ((log.isReadOnly() || directInput) ? 0 : 1));
         if (cols != screen.cols() || rows != screen.rows()) {
             // A shrink appends the primary screen's old top rows to history.
             // At the bottom the view follows the new bottom; scrolled back, the
@@ -804,6 +839,11 @@ public final class TerminalView extends View {
         }
         // The shell's own cursor, at the position the program put it, inverted.
         drawCursor(canvas, Color.rgb(0x98, 0xC3, 0x79));
+        // Direct input has no local line: the program echoed the characters on
+        // the grid itself, at its own cursor.
+        if (directInput) {
+            return;
+        }
         // The line being typed lives on the row kept back above, and only exists
         // once there is something in it: an empty prompt with a cursor on it was
         // the other half of the stray-block bug.
@@ -955,6 +995,9 @@ public final class TerminalView extends View {
         out.initialSelStart = input.length();
         out.initialSelEnd = input.length();
         return new BaseInputConnection(this, false) {
+            /** What the IME has sent as composing text, and the pty already has. */
+            private final StringBuilder composing = new StringBuilder();
+
             @Override
             public Editable getEditable() {
                 return input;
@@ -968,6 +1011,25 @@ public final class TerminalView extends View {
                     return true;
                 }
                 if (forwardsRawInput()) {
+                    if (directInput) {
+                        // A keyboard commits what it was composing. That text is
+                        // already on the pty, so only the difference is sent;
+                        // a commit that is not an extension replaces it.
+                        String sent = composing.toString();
+                        String committed = text.toString();
+                        if (!committed.equals(sent)) {
+                            if (committed.startsWith(sent)) {
+                                rawInput.onInput(committed.substring(sent.length()));
+                            } else {
+                                for (int i = 0; i < sent.length(); i++) {
+                                    rawInput.onInput("\u007f");
+                                }
+                                rawInput.onInput(committed);
+                            }
+                        }
+                        composing.setLength(0);
+                        return true;
+                    }
                     rawInput.onInput(text.toString());
                     return true;
                 }
@@ -978,8 +1040,36 @@ public final class TerminalView extends View {
 
             @Override
             public boolean setComposingText(CharSequence text, int newCursorPosition) {
+                if (directInput && forwardsRawInput()) {
+                    // The IME sends the whole word on every keystroke. Forward
+                    // only what is new, and undo a character the IME removed, so
+                    // the program echoes each keystroke at its own cursor once.
+                    String previous = composing.toString();
+                    String next = text.toString();
+                    if (next.startsWith(previous)) {
+                        rawInput.onInput(next.substring(previous.length()));
+                    } else if (previous.startsWith(next)) {
+                        for (int i = 0; i < previous.length() - next.length(); i++) {
+                            rawInput.onInput("\u007f");
+                        }
+                    } else {
+                        for (int i = 0; i < previous.length(); i++) {
+                            rawInput.onInput("\u007f");
+                        }
+                        rawInput.onInput(next);
+                    }
+                    composing.setLength(0);
+                    composing.append(next);
+                    return true;
+                }
                 // Composing text stays out of the pty until it is committed;
                 // showing it in the prompt would make it look sent.
+                return true;
+            }
+
+            @Override
+            public boolean finishComposingText() {
+                composing.setLength(0);
                 return true;
             }
 
@@ -990,6 +1080,11 @@ public final class TerminalView extends View {
                 }
                 if (forwardsRawInput()) {
                     for (int i = 0; i < beforeLength; i++) {
+                        // The character was already forwarded as composing text,
+                        // so drop it from that record as well as from the pty.
+                        if (directInput && composing.length() > 0) {
+                            composing.deleteCharAt(composing.length() - 1);
+                        }
                         rawInput.onInput("\u007f");
                     }
                     return true;
@@ -1019,6 +1114,7 @@ public final class TerminalView extends View {
             @Override
             public boolean performEditorAction(int actionCode) {
                 if (forwardsRawInput()) {
+                    composing.setLength(0);
                     rawInput.onInput("\r");
                     return true;
                 }
@@ -1146,7 +1242,8 @@ public final class TerminalView extends View {
      * screen.
      */
     boolean forwardsRawInput() {
-        return log.acceptsInput() && rawInput != null && screen.isAlternate();
+        return log.acceptsInput() && rawInput != null
+                && (directInput || screen.isAlternate());
     }
 
     @Override

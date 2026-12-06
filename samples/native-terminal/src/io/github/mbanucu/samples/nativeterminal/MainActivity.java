@@ -197,9 +197,11 @@ public final class MainActivity extends Activity {
         }
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 8,
-                getResources().getDisplayMetrics()));
-        root.setPadding(pad, pad, pad, pad);
+        // No page margin: the grid and the key strip run to the edges the way
+        // Termux draws them. The insets listener below still keeps them out
+        // from under the status bar and the keyboard.
+        int pad = 0;
+        root.setPadding(0, 0, 0, 0);
 
         // Android 15 draws every app edge to edge, so without this the status bar
         // sits on top of the first terminal row and the status line collides with
@@ -240,11 +242,12 @@ public final class MainActivity extends Activity {
             return insets;
         });
 
+        // The diagnostic status line ("termux session, 65 chars") is kept for
+        // evidence, not shown: a terminal page is the grid, not a header.
         status = new TextView(this);
         status.setText("starting");
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         status.setTextIsSelectable(true);
-        root.addView(status);
 
         terminal = new TerminalView(this);
         // The id is what a consumer names the pane by: the host publishes it to
@@ -266,12 +269,6 @@ public final class MainActivity extends Activity {
             return false;
         });
 
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
-        buttons.addView(button("tty", v -> type("tty; stty size")));
-        buttons.addView(button("dump", v -> writeEvidence("dump cursor=" + terminal.cursor())));
-        buttons.addView(button("probe", v -> probeForeignPrograms()));
-        root.addView(buttons);
         if (parentScroll) {
             // The regression check for a terminal inside a scrolling host needs
             // both sides to have somewhere to move: a fixed-height terminal with
@@ -302,9 +299,10 @@ public final class MainActivity extends Activity {
             writeEvidence("submitted:" + line);
             submit(line);
         });
-        // A full-screen program draws its own input, so keys go to it as they are
-        // pressed instead of into a prompt this view cannot show there.
-        terminal.setRawInput(this::typeRaw);
+        // Keys go to the program as they are pressed; the same path carries the
+        // keyboard and the extra-keys strip, so an armed Ctrl or Alt applies to
+        // either.
+        terminal.setRawInput(this::typedInput);
         // The view's grid changes when the window does, which is what a keyboard
         // opening looks like from here; the pty has to be told so the program
         // redraws to the rows that are actually visible.
@@ -347,6 +345,9 @@ public final class MainActivity extends Activity {
         probeForeignPrograms();
 
         boolean fake = getIntent() != null && getIntent().getBooleanExtra("fake", false);
+        // The main screen is a Termux session; this extra asks for the app-owned
+        // /system/bin/sh pty the pty checks measure instead.
+        boolean shell = getIntent() != null && getIntent().getBooleanExtra("shell", false);
         boolean termux = getIntent() != null && getIntent().getBooleanExtra("termux", false);
         boolean opencode = getIntent() != null && getIntent().getBooleanExtra("opencode", false);
         boolean cursor = getIntent() != null && getIntent().getBooleanExtra("cursor", false);
@@ -463,10 +464,256 @@ public final class MainActivity extends Activity {
             startTermuxSession("opencode", "opencode in a sample view", true);
         } else if (termux) {
             startTermuxSession(null, null, false);
-        } else {
+        } else if (shell) {
             startShell();
+        } else {
+            // The keys a phone keyboard cannot type belong to the interactive
+            // page, not to the demos whose rows are measured.
+            addKeyStrip();
+            startTermux();
         }
         writeEvidence("activity:created");
+    }
+
+    /** The bytes the extra-keys strip sends, as a terminal expects them. */
+    private static final String KEY_ESC = "\u001b";
+    private static final String KEY_TAB = "\t";
+    private static final String KEY_UP = "\u001b[A";
+    private static final String KEY_DOWN = "\u001b[B";
+    private static final String KEY_RIGHT = "\u001b[C";
+    private static final String KEY_LEFT = "\u001b[D";
+    private static final String KEY_HOME = "\u001b[H";
+    private static final String KEY_END = "\u001b[F";
+    private static final String KEY_PG_UP = "\u001b[5~";
+    private static final String KEY_PG_DOWN = "\u001b[6~";
+
+    /** Whether the interactive page's extra-keys strip has been added. */
+    private boolean keyStripAdded;
+    private Button ctrlKey;
+    private Button altKey;
+    /** Ctrl or Alt, armed for exactly the next key. */
+    private volatile boolean ctrlArmed;
+    private volatile boolean altArmed;
+
+    /**
+     * The strip of keys a phone keyboard does not have.
+     *
+     * <p>The same set Termux's extra keys and the setup app's terminal page
+     * offer: Escape, Tab and the arrows navigate a TUI, Home/End/PgUp/PgDn
+     * scroll it, and Ctrl/Alt apply to the next key. Only the default
+     * interactive page shows it; the demo pages' rows are measured, and a strip
+     * would take rows from them.
+     */
+    private void addKeyStrip() {
+        if (keyStripAdded || root == null) {
+            return;
+        }
+        keyStripAdded = true;
+        LinearLayout strip = new LinearLayout(this);
+        strip.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout top = keyRow();
+        top.addView(terminalKey("ESC", () -> sendKey(KEY_ESC)));
+        top.addView(terminalKey("/", () -> sendKey("/")));
+        top.addView(terminalKey("⎘", this::pasteClipboard));
+        top.addView(terminalKey("HOME", () -> sendKey(KEY_HOME)));
+        top.addView(terminalKey("↑", () -> sendKey(KEY_UP)));
+        top.addView(terminalKey("END", () -> sendKey(KEY_END)));
+        top.addView(terminalKey("PGUP", () -> sendKey(KEY_PG_UP)));
+        // The eighth key pairs with the keyboard key below, so the two rows
+        // stay a grid: an equal count with equal weights aligns the columns.
+        top.addView(terminalKey("⧉", this::copyScreen));
+
+        LinearLayout bottom = keyRow();
+        bottom.addView(terminalKey("↹", () -> sendKey(KEY_TAB)));
+        ctrlKey = terminalKey("CTRL", () -> setCtrlArmed(!ctrlArmed));
+        bottom.addView(ctrlKey);
+        altKey = terminalKey("ALT", () -> setAltArmed(!altArmed));
+        bottom.addView(altKey);
+        bottom.addView(terminalKey("←", () -> sendKey(KEY_LEFT)));
+        bottom.addView(terminalKey("↓", () -> sendKey(KEY_DOWN)));
+        bottom.addView(terminalKey("→", () -> sendKey(KEY_RIGHT)));
+        bottom.addView(terminalKey("PGDN", () -> sendKey(KEY_PG_DOWN)));
+        bottom.addView(terminalKey("⌨", this::toggleKeyboard));
+
+        strip.addView(top, keyRowParams());
+        strip.addView(bottom, keyRowParams());
+        root.addView(strip);
+    }
+
+    /** One footer key: flat, monospace and as wide as its share of the row. */
+    private Button terminalKey(String label, Runnable action) {
+        Button view = button(label, v -> action.run());
+        view.setAllCaps(false);
+        view.setTypeface(android.graphics.Typeface.MONOSPACE);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        view.setTextColor(0xFFDCDCDC);
+        view.setMinWidth(0);
+        view.setMinimumWidth(0);
+        view.setMinHeight(0);
+        view.setMinimumHeight(0);
+        view.setPadding(0, 0, 0, 0);
+        view.setBackground(keyShape(false));
+        // A tap is for the terminal: taking focus here would close the IME.
+        view.setFocusable(false);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        int gap = Math.max(1, dp(2));
+        params.setMargins(gap, gap, gap, gap);
+        view.setLayoutParams(params);
+        return view;
+    }
+
+    private LinearLayout keyRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        return row;
+    }
+
+    private LinearLayout.LayoutParams keyRowParams() {
+        return new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(34));
+    }
+
+    /** The fill of a key, accent-filled while a modifier waits for one key. */
+    private android.graphics.drawable.GradientDrawable keyShape(boolean armed) {
+        android.graphics.drawable.GradientDrawable shape =
+                new android.graphics.drawable.GradientDrawable();
+        shape.setColor(armed ? 0xFF2F6FB2 : 0xFF1A2028);
+        shape.setCornerRadius(dp(3));
+        shape.setStroke(Math.max(1, dp(1)), armed ? 0xFF5A9BD8 : 0xFF2C343D);
+        return shape;
+    }
+
+    private int dp(int value) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value,
+                getResources().getDisplayMetrics()));
+    }
+
+    private void setCtrlArmed(boolean armed) {
+        ctrlArmed = armed;
+        showArmed(ctrlKey, armed);
+    }
+
+    private void setAltArmed(boolean armed) {
+        altArmed = armed;
+        showArmed(altKey, armed);
+    }
+
+    private void showArmed(Button key, boolean armed) {
+        if (key != null) {
+            key.setBackground(keyShape(armed));
+            key.setTextColor(armed ? 0xFFFFFFFF : 0xFFDCDCDC);
+        }
+    }
+
+    /** Sends one footer key through the modifier path. */
+    private void sendKey(String key) {
+        if (!key.isEmpty()) {
+            typedInput(key);
+        }
+    }
+
+    /**
+     * Sends whatever was typed, with an armed Ctrl or Alt applied to that one
+     * key.
+     *
+     * <p>This is the path both the keyboard and the extra-keys strip use, so
+     * Ctrl followed by a letter from the keyboard is the control code a normal
+     * terminal sends - the thing the footer cannot do with symbols alone.
+     */
+    private void typedInput(String typed) {
+        if (typed.isEmpty()) {
+            return;
+        }
+        boolean ctrl = ctrlArmed;
+        boolean alt = altArmed;
+        if (ctrl) {
+            setCtrlArmed(false);
+        }
+        if (alt) {
+            setAltArmed(false);
+        }
+        String sent = typed;
+        if (ctrl) {
+            int code = controlCode(typed.charAt(0));
+            if (code >= 0) {
+                sent = (char) code + typed.substring(1);
+            }
+        }
+        if (alt) {
+            sent = KEY_ESC + sent;
+        }
+        typeRaw(sent);
+    }
+
+    /** The byte Ctrl turns a character into, or -1 when it leaves it alone. */
+    private static int controlCode(char typed) {
+        if (typed >= 'a' && typed <= 'z') {
+            return typed - 'a' + 1;
+        }
+        if (typed >= 'A' && typed <= 'Z') {
+            return typed - 'A' + 1;
+        }
+        switch (typed) {
+            case ' ':
+            case '@':
+                return 0;
+            case '[':
+                return 27;
+            case '\\':
+                return 28;
+            case ']':
+                return 29;
+            case '^':
+                return 30;
+            case '_':
+                return 31;
+            case '?':
+                return 127;
+            default:
+                return -1;
+        }
+    }
+
+    /** Copies the screen's text, the way the terminal's copy-all action does. */
+    private void copyScreen() {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard == null || terminal == null) {
+            return;
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("terminal screen",
+                terminal.screenText()));
+    }
+
+    /** Pastes the clipboard, with newlines as the carriage returns a pty expects. */
+    private void pasteClipboard() {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            return;
+        }
+        CharSequence text = clip.getItemAt(0).coerceToText(this);
+        if (text == null || text.length() == 0) {
+            return;
+        }
+        typeRaw(text.toString().replace("\r\n", "\n").replace('\n', '\r'));
+    }
+
+    /** Shows or hides the keyboard, which covers rows a full-screen program draws on. */
+    private void toggleKeyboard() {
+        InputMethodManager ime = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (ime == null || terminal == null) {
+            return;
+        }
+        if (terminal.hasFocus()) {
+            ime.hideSoftInputFromWindow(terminal.getWindowToken(), 0);
+            terminal.clearFocus();
+        } else {
+            terminal.requestFocus();
+            ime.showSoftInput(terminal, InputMethodManager.SHOW_IMPLICIT);
+        }
     }
 
     /** Takes focus away from the terminal and hides the IME, for a measured grid. */
@@ -1101,6 +1348,8 @@ public final class MainActivity extends Activity {
     }
 
     private void startShell() {
+        // A real terminal: the shell echoes typing at its own cursor.
+        terminal.setDirectInput(true);
         String home = getFilesDir().getAbsolutePath();
         // `/system/bin/sh` (mksh) sources /system/etc/mkshrc, which sets a prompt
         // that carries the working directory, so the PS1 put in the environment is
@@ -1221,6 +1470,38 @@ public final class MainActivity extends Activity {
      * what turns them into accessibility nodes and announcements.
      */
     private void startTermuxSession(String command, String label, boolean tui) {
+        startTermuxSession(command, label, tui, true);
+    }
+
+    /**
+     * The main screen: a fresh interactive Termux session in this view.
+     *
+     * <p>No demo driver types into it, so the screen is the shell's prompt and
+     * whatever the user runs. A device without Termux, or without the
+     * RUN_COMMAND grant, falls back to the app-owned pty so the sample still
+     * starts instead of showing a dead window.
+     */
+    private void startTermux() {
+        status.setText("opening a Termux session");
+        if (!startTermuxSession(null, "inline terminal sample", false, false)) {
+            writeEvidence("termux:fallback:app-owned-pty");
+            startShell();
+        }
+    }
+
+    /**
+     * The same session, with the scripted driver optional.
+     *
+     * <p>The driver is what makes {@code --ez termux true} a measured demo -
+     * probes, ticks and snapshots. The default page points the view at a shell
+     * instead, so it asks for the session without one.
+     *
+     * @return false when no port could be opened or Termux refused the command
+     */
+    private boolean startTermuxSession(String command, String label, boolean tui,
+            boolean drive) {
+        // A real terminal: the program echoes typing at its own cursor.
+        terminal.setDirectInput(true);
         termuxMode = true;
         sawOutput = false;
         live = new LiveStream();
@@ -1236,7 +1517,7 @@ public final class MainActivity extends Activity {
         writeEvidence("termux:port:" + port + " control:" + control);
         if (port == 0) {
             status.setText("no loopback port");
-            return;
+            return false;
         }
         // Recorded before it is sent: when a session never connects back, the
         // wrapper is the only thing worth looking at, and it has to be checked
@@ -1255,6 +1536,10 @@ public final class MainActivity extends Activity {
             // a missing grant throws here rather than in Termux.
             writeEvidence("termux:start-failed:" + refused);
             status.setText("Termux refused: " + refused.getMessage());
+            return false;
+        }
+        if (!drive) {
+            return true;
         }
 
         Thread driver = new Thread(() -> {
@@ -1307,6 +1592,7 @@ public final class MainActivity extends Activity {
         }, "termux-driver");
         driver.setDaemon(true);
         driver.start();
+        return true;
     }
 
     /**

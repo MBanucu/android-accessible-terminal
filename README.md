@@ -418,6 +418,15 @@ line, because the view owns that line and submits it later. The prompt node's
 `ACTION_PASTE` and the IME's paste action read the clipboard through the same
 method.
 
+`setDirectInput(true)` turns the local prompt line off for an interactive shell.
+Typed text, IME composing-text deltas, backspace, Enter and paste go to the
+program as they arrive, so its own echo is the prompt and characters appear at
+its cursor the way a normal terminal draws them. The reserved bottom row is
+reclaimed, and the accessibility prompt node stays: `ACTION_SET_TEXT` sends its
+line and trailing newline through the same raw-input path. `isDirectInput()`
+reports the mode; it is off by default, so a host that wants the editable prompt
+line keeps it.
+
 ### Read-only log panes
 
 A view that only shows output can skip the editor half entirely. `setReadOnly(true)`
@@ -549,8 +558,9 @@ bash samples/e2e.sh                  # the fast checks, APK already installed
 bash samples/e2e.sh --opencode       # also drive opencode's TUI (slow)
 ```
 
-`samples/native-terminal` runs the view against an app-owned `forkpty` PTY or a
-Termux `RUN_COMMAND` session; [`a11y-probe/`](a11y-probe) is the
+`samples/native-terminal` opens a Termux `RUN_COMMAND` shell by default (or an
+app-owned `forkpty` PTY with `--ez shell true`), typing straight into it with
+`setDirectInput(true)` so the shell's echo is the prompt; [`a11y-probe/`](a11y-probe) is the
 `AccessibilityService` the suite drives the apps with, and `samples/e2e.sh` lists
 its checks with `--list`, runs one with `--only <name>`, and puts the
 accessibility settings back afterwards.

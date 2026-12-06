@@ -28,7 +28,7 @@ mkdir -p "$here/out"
 # Every model in the module except the ones that touch android.*.
 mapfile -t sources < <(find "$here/src/main/java" -name '*.java' \
     ! -name TerminalView.java ! -name TerminalAccessibility.java \
-    ! -name TerminalKeyStrip.java | sort)
+    ! -name TerminalKeyStrip.java ! -name TerminalExtraKeys.java | sort)
 # TestSupport is compiled but not run: it is the suites' shared assertion helper.
 mapfile -t test_sources < <(find "$here/src/test/java" -name '*.java' | sort)
 mapfile -t tests < <(find "$here/src/test/java" -name '*Test.java' | sort)

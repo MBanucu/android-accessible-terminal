@@ -8,6 +8,17 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `TerminalExtraKeys` publishes the default two-row extra-keys setup the
+  native-terminal sample used to build itself: ESC, /, paste, HOME, up, END,
+  PGUP and copy on the first row; Tab, CTRL, ALT, left, down, right, PGDN and
+  the keyboard toggle on the second. The grid owns the equal-width layout, the
+  dark key shape, the no-focus rule and Ctrl/Alt arming; `setPasteAction`,
+  `setCopyAction` and `setKeyboardAction` fill in the host actions, and
+  `applyModifiers` applies an armed modifier to typed input. The sample now
+  uses the view.
+
 ## [0.4.1] - 2026-12-06
 
 ### Added

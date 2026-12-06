@@ -8,6 +8,17 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-06
+
+### Added
+
+- `TerminalWithExtraKeys` publishes the terminal-plus-grid page as one view: the
+  terminal above the two-row grid, both edge to edge, with the grid's panel
+  colour behind the terminal's last strip so there is no seam where the grid
+  starts. `getTerminal()` and `getKeys()` return the parts for the host's feed,
+  paste and key hooks, and a page without a grid hides it. The native-terminal
+  sample now shows this view instead of stacking the two itself.
+
 ## [0.5.0] - 2026-12-06
 
 ### Added

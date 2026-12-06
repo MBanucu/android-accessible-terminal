@@ -2,6 +2,7 @@ package io.github.mbanucu.samples.nativeterminal;
 
 import io.github.mbanucu.terminal.TerminalExtraKeys;
 import io.github.mbanucu.terminal.TerminalView;
+import io.github.mbanucu.terminal.TerminalWithExtraKeys;
 
 import android.app.Activity;
 import android.content.BroadcastReceiver;
@@ -20,6 +21,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 
 import java.io.File;
@@ -101,6 +103,8 @@ public final class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final StringBuilder transcript = new StringBuilder();
     private TerminalView terminal;
+    /** The terminal and its grid as one view; the grid is hidden on demo pages. */
+    private TerminalWithExtraKeys pane;
     private LinearLayout root;
     private TextView status;
     private volatile int master = -1;
@@ -249,7 +253,11 @@ public final class MainActivity extends Activity {
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         status.setTextIsSelectable(true);
 
-        terminal = new TerminalView(this);
+        // The terminal and its grid are one view, the arrangement the library
+        // publishes; this sample would otherwise stack them itself.
+        TerminalWithExtraKeys terminalPane = new TerminalWithExtraKeys(this);
+        pane = terminalPane;
+        terminal = terminalPane.getTerminal();
         // The id is what a consumer names the pane by: the host publishes it to
         // accessibility, so By.res() and findAccessibilityNodeInfosByViewId()
         // reach the terminal instead of falling back to its class.
@@ -258,7 +266,10 @@ public final class MainActivity extends Activity {
         // pasted, because the program runs in Termux and cannot read this
         // app's cache.
         terminal.setImageStore(new PastedImages(this));
-        root.addView(terminal, new LinearLayout.LayoutParams(
+        // Only the interactive page shows the key grid; the demo pages measure
+        // their rows, and a grid would take rows from them.
+        terminalPane.getKeys().setVisibility(View.GONE);
+        root.addView(terminalPane, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         // Touch is the one path the accessibility tree cannot describe: a tap
         // and a long press leave the same nodes until one of them runs, and a
@@ -495,12 +506,13 @@ public final class MainActivity extends Activity {
             return;
         }
         keyStripAdded = true;
-        extraKeys = new TerminalExtraKeys(this);
+        // The grid belongs to the terminal's pane; this page makes it visible.
+        extraKeys = pane.getKeys();
+        extraKeys.setVisibility(View.VISIBLE);
         extraKeys.setListener(this::typeRaw);
         extraKeys.setPasteAction(null, this::pasteClipboard);
         extraKeys.setCopyAction(null, this::copyScreen);
         extraKeys.setKeyboardAction(null, this::toggleKeyboard);
-        root.addView(extraKeys);
     }
 
 

@@ -54,10 +54,13 @@ secrets — is in [`RELEASING.md`](RELEASING.md).
 Requirements: `minSdk 24`, Java 17 bytecode. The AAR has no dependencies of its
 own; it uses only `android.*`. Every published file is PGP-signed.
 
-The view loads `terminal-mono.ttf` from the host app's `assets/` when present —
-the DejaVu Sans Mono the samples ship — and falls back to the system monospace
-when it is not. A sample copy is in
-[`samples/native-terminal/assets/`](samples/native-terminal/assets).
+The AAR ships `terminal-mono.ttf` — the DejaVu Sans Mono the samples use — as
+its own asset, so a Gradle consumer gets it in the app's `assets/` and the view
+renders with it by default. A host that ships a `terminal-mono.ttf` of its own
+overrides it, and a build that does not merge the asset falls back to the system
+monospace. The sample's copy is in
+[`samples/native-terminal/assets/`](samples/native-terminal/assets), which is
+what the Gradle-free sample builds use.
 
 ## The accessibility probe
 

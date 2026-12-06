@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-06
+
+### Added
+
+- The AAR ships the DejaVu Sans Mono as `assets/terminal-mono.ttf`, so a
+  Gradle consumer gets the view's default font and cell height without copying
+  the file. A host that ships its own `terminal-mono.ttf` still overrides it,
+  and a build that does not merge the asset keeps the system monospace fallback.
+
 ## [0.6.2] - 2026-12-06
 
 ### Fixed

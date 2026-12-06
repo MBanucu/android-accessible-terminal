@@ -8,6 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-06
+
+### Fixed
+
+- `TerminalWithExtraKeys` gives the terminal its panel colour. `TerminalView`
+  paints its own window background, so the row it keeps back for the local
+  typing line stayed the window colour and still read as a gap above the grid.
+
 ## [0.6.0] - 2026-12-06
 
 ### Added

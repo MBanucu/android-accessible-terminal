@@ -46,6 +46,9 @@ public final class TerminalWithExtraKeys extends LinearLayout {
         setOrientation(VERTICAL);
         setBackgroundColor(PANEL);
         terminal = new TerminalView(context);
+        // The view paints its own window background, which otherwise shows in
+        // the strip it keeps back and reads as a gap above the keys.
+        terminal.setBackgroundColor(PANEL);
         addView(terminal, new LayoutParams(
                 LayoutParams.MATCH_PARENT, 0, 1f));
         keys = new TerminalExtraKeys(context);

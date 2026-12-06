@@ -8,6 +8,28 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-06
+
+### Added
+
+- `TerminalView.setDirectInput(boolean)` turns off the local prompt row for an
+  interactive shell. Typed text, IME composing-text deltas, backspace, Enter and
+  paste go to the program as they arrive, so its own echo is the prompt and the
+  reserved bottom row is reclaimed; `ACTION_SET_TEXT` still sends its line and
+  newline through the raw-input path. Off by default.
+- The native-terminal sample's main screen is an interactive Termux session,
+  drawn by the view with a two-row grid of the extra keys a phone keyboard lacks
+  (Esc, Tab, arrows, Home/End, PgUp/PgDn, Ctrl, Alt, paste, copy and the keyboard
+  toggle). Ctrl and Alt apply to the next key from either the strip or the
+  keyboard, so Ctrl then `c` is an interrupt.
+
+### Changed
+
+- The native-terminal sample drops the local prompt row, the status header, the
+  page padding and the `tty`/`dump`/`probe` buttons from the interactive page.
+  The app-owned pty stays reachable with `--ez shell true` for the checks that
+  measure it.
+
 ## [0.3.5] - 2026-12-03
 
 ### Added
@@ -544,7 +566,8 @@ its own repository. The first standalone version of the library.
 - GPL-3.0-or-later licensing, carried over from the repository it was extracted
   from.
 
-[Unreleased]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.5...HEAD
+[Unreleased]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.6...HEAD
+[0.3.6]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.5...0.3.6
 [0.3.5]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.4...0.3.5
 [0.3.4]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.3...0.3.4
 [0.3.3]: https://github.com/MBanucu/android-accessible-terminal/compare/0.3.2...0.3.3

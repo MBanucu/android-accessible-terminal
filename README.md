@@ -26,7 +26,7 @@ repository needed:
 ```kotlin
 // app/build.gradle.kts
 dependencies {
-    implementation("io.github.mbanucu:android-accessible-terminal:0.4.1")
+    implementation("io.github.mbanucu:android-accessible-terminal:0.5.0")
 }
 ```
 
@@ -44,7 +44,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.github.MBanucu:android-accessible-terminal:0.4.1")
+    implementation("com.github.MBanucu:android-accessible-terminal:0.5.0")
 }
 ```
 

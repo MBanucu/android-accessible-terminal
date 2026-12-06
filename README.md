@@ -325,6 +325,21 @@ recording `bash samples/e2e.sh`, and restores the previous
 reads `$PHONE_SECRETS`, whose readable copy is linked at
 `~/.config/phone-tools/phone-socks-secrets`.
 
+### Unlocking the screen
+
+`ci/device.sh` unlocks the phone itself. To unlock it for a manual run or a
+screenshot, use `phone-unlock`, which wakes the screen and enters the PIN:
+
+```bash
+set -a; . ~/.config/phone-tools/phone-socks-secrets; set +a
+phone-unlock
+```
+
+`phone-unlock` reads `PHONE_PIN` or `/etc/nixos/phone-socks-secrets`; the
+`source` above supplies the readable copy this checkout links. While working by
+hand, `adb shell svc power stayon true` keeps the screen from sleeping, and
+`adb shell svc power stayon false` restores the setting afterwards.
+
 Install the toolkit with `pip install phone-tools` (or `nix run
 github:MBanucu/phone-tools`); it is not vendored in this repository.
 

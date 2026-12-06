@@ -26,7 +26,7 @@ repository needed:
 ```kotlin
 // app/build.gradle.kts
 dependencies {
-    implementation("io.github.mbanucu:android-accessible-terminal:0.4.0")
+    implementation("io.github.mbanucu:android-accessible-terminal:0.4.1")
 }
 ```
 
@@ -44,7 +44,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.github.MBanucu:android-accessible-terminal:0.4.0")
+    implementation("com.github.MBanucu:android-accessible-terminal:0.4.1")
 }
 ```
 
@@ -354,7 +354,22 @@ terminal.setRawInput(text -> writeToTheProgram(text));  // keys, mouse, paste
 terminal.paste(textFromTheClipboard);  // wrapped when the program asks for it
 terminal.pasteFromClipboard();         // text, or an image's file path
 terminal.copySelection();              // exactly the selected cells
+
+// The keys a phone keyboard lacks. Labels are the host's strings, so each
+// language keeps its own; the listener is the same write path as raw input.
+TerminalKeyStrip keys = new TerminalKeyStrip(context);
+keys.setListener(bytes -> writeToTheProgram(bytes));
+keys.addKey("ESC", "\u001b");
+keys.addKey("TAB", "\t");
+keys.addKey("↑", "\u001b[A");
+keys.addAction("PASTE", "Paste text or an image path", terminal::pasteFromClipboard);
+keys.addAction("⌨", "Show the keyboard", this::showKeyboard);
 ```
+
+`TerminalKeyStrip` is a `HorizontalScrollView`, so a narrow phone shows the
+first keys and scrolls to the rest; add the keys used most first. It takes no
+focus on a key press, so the IME stays open. The host adds it below its
+`TerminalView` like any other view.
 
 `feed` takes whole chunks and does not care where they split: an escape sequence
 cut in half is held until it is complete. `screenText()` returns the primary
@@ -508,6 +523,7 @@ than applied. Read-only log panes first ship in **0.3.0**.
 | type | role |
 |---|---|
 | `TerminalView` | the view: grid, rendering, `AccessibilityNodeProvider`, `InputConnection`, announcements |
+| `TerminalKeyStrip` | the extra-keys strip: layout, key shape and click wiring for the keys a phone keyboard lacks |
 | `Screen` | the grid: the ECMA-48 subset a TUI uses — alternate screen, cursor addressing, erases, insert/delete, scroll regions, SGR colour and attributes. Package-private; not part of the API |
 | `HistoryRow` | one row of primary-screen scrollback, with the colours and SGR attributes of its cells. Package-private |
 | `AnsiPalette` | the 16-colour palette, the 256-colour cube and bold brightening. Package-private |
@@ -575,8 +591,8 @@ selection and its copy payload, SGR colour and attributes, the caret, wide
 characters, combining marks and emoji cells, key encoding, mouse encoding,
 paste wrapping, input modes and query replies.
 
-`TerminalView` and `TerminalAccessibility` import `android.*` and need
-`android.jar`; the view is covered on a device by the sample suite.
+`TerminalView`, `TerminalAccessibility` and `TerminalKeyStrip` import `android.*`
+and need `android.jar`; the views are covered on a device by the sample suite.
 
 The demo app under `samples/` and the probe module are built without Gradle:
 

@@ -8,8 +8,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-06
+
 ### Added
 
+- `TerminalKeyStrip` is the extra-keys strip as a library view. It owns the
+  single-row layout, the dark rounded key shape, the no-focus rule and the click
+  wiring; a host adds literal keys with `addKey(...)`, adds Paste/copy/keyboard
+  actions with `addAction(...)`, and points `setListener(...)` at its transport.
+  Every key is a real `Button`, so accessibility services reach it. The freebuff
+  setup app no longer builds its own strip; opencode can adopt the same view.
 - The native-terminal sample has a launcher icon: a dark terminal window with a
 green prompt, an adaptive icon on Android 8.0+ and legacy PNGs for older
 versions.

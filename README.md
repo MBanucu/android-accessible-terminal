@@ -309,26 +309,17 @@ bash ci/device.sh --serial 192.168.77.232:5555
 bash ci/device.sh -- --only tui-echo   # suite arguments after --
 ```
 
-`ci/device.sh` runs `phone-prepare --json --stay-on` first and **stops** on any
-non-zero exit from it, so the suite never starts on a locked or ambiguous
-phone:
+`ci/device.sh` brings the phone up first and **stops** if it cannot: a phone
+that stays locked, a lockout, ambiguous transports or no usable PIN never runs
+the suite. No single phone to work on is exit 3, a skip that is never green;
+the other refusals exit non-zero with no suite.
 
-| `phone-prepare` exit | meaning | wrapper |
-|---|---|---|
-| 0 | prepared | the suite runs |
-| 1 | still locked after the attempts | exit 1, no suite |
-| 2 | usage / unreadable stay-on record | exit 2, no suite |
-| 3 | no single phone to work on | **exit 3 (skip, never green)** |
-| 4 | lockout | exit 4, no suite |
-| 5 | no usable PIN source | exit 5, no suite |
-
-The wrapper exports the serial `phone-prepare` chose as `ANDROID_SERIAL` (pass
-`--serial` when two transports of the same phone are attached), runs the
-recording `bash samples/e2e.sh`, and restores the previous
-`stay_on_while_plugged_in` on the way out, including after a failed suite or
-`Ctrl-C`. The PIN is never named here or on any command line: `phone-prepare`
-reads `$PHONE_SECRETS`, whose readable copy is linked at
-`~/.config/phone-tools/phone-socks-secrets`.
+The wrapper exports the serial it chose as `ANDROID_SERIAL` (pass `--serial`
+when two transports of the same phone are attached), runs the recording
+`bash samples/e2e.sh`, and restores the previous `stay_on_while_plugged_in` on
+the way out, including after a failed suite or `Ctrl-C`. The PIN is never named
+here or on any command line: the preflight reads `$PHONE_SECRETS`, whose
+readable copy is linked at `~/.config/phone-tools/phone-socks-secrets`.
 
 ### Unlocking the screen
 
